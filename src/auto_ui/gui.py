@@ -177,20 +177,23 @@ def launch():
     ttk.Label(compose_tab, text="Unity 中将组装包目录或 layout.json 拖入 Tools → Auto UI 窗口。业务回调由项目接入。", wraplength=790).pack(anchor="w")
 
     ttk.Label(native_tab, text="用于改善阴影、描边、调整层等 Photoshop 效果。需要安装 Photoshop；普通切图无需此步骤。", wraplength=790).pack(anchor="w", pady=(0, 12))
-    ttk.Label(native_tab, text="1. 打开原始切图包，生成原生脚本。\n2. Photoshop → 文件 → 脚本 → 浏览，运行脚本。\n3. 回到这里合并结果，再重新生成组装包。", wraplength=790).pack(anchor="w", pady=(0, 14))
-    def native(finalize=False):
+    ttk.Label(native_tab, text="打开原始切图包后，可一键调用已安装的 PS 并合并结果。\n无需手动启动或选择脚本；运行时 PS 进程必须存在，窗口可能显示。\n完成后重新生成组装包。手动脚本入口仍可使用。", wraplength=790).pack(anchor="w", pady=(0, 14))
+    def native(finalize=False, automatic=False):
         if not current_package or not current_package["state"].get("sourcePath"):
             messagebox.showinfo("需要原始切图包", "请打开带源 PSD 记录的原始导出包。组装包的高保真更新应从原始包开始。")
             return
         directory = str(current_package["directory"])
         def work():
             from .photoshop import finalize_job, prepare_job
-            if finalize:
+            if automatic:
+                from .photoshop_automation import run_photoshop
+                events.put(("exported", run_photoshop(directory, progress=lambda value: events.put(("progress", value)))))
+            elif finalize:
                 events.put(("exported", finalize_job(directory)))
             else:
                 events.put(("native_job", str(prepare_job(directory))))
         start(work, "正在处理 Photoshop 原生任务…")
-    for label, command in (("生成 Photoshop 原生脚本", native), ("合并 Photoshop 导出结果", lambda: native(True))):
+    for label, command in (("一键 PS 渲染并合并", lambda: native(automatic=True)), ("生成 Photoshop 原生脚本", native), ("合并 Photoshop 导出结果", lambda: native(True))):
         button = ttk.Button(native_tab, text=label, command=command)
         button.pack(anchor="w", pady=(0, 10))
         controls.append(button)
@@ -243,7 +246,7 @@ def launch():
                 status.set(f"组装包完成：{value['nodeCount']} 个节点、{value.get('buttonCount', 0)} 个按钮、{value['spriteCount']} 张素材。可在 Unity 导入 layout.json。")
         root.after(100, pump)
     def close():
-        if not running or messagebox.askyesno("正在处理", "关闭将中断当前任务，确定关闭？"):
+        if not running or messagebox.askyesno("正在处理", "关闭将停止工具处理；Photoshop 中已开始的渲染可能继续运行。确定关闭？"):
             remember()
             root.destroy()
     root.protocol("WM_DELETE_WINDOW", close)

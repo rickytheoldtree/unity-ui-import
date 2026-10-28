@@ -25,7 +25,8 @@ class NativeJobTests(unittest.TestCase):
                 if node["asset"]:
                     shutil.copyfile(output / node["asset"], output / "native-render" / ("img_" + node["id"] + ".png"))
                     nodes.append({"id": node["id"], "rect": node["rect"]})
-            result = {"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "nodes": nodes}
+            job = json.loads((output / "native-render/job.json").read_text(encoding="utf-8"))
+            result = {"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "jobId": job["jobId"], "nodes": nodes}
             (output / "native-render/result.json").write_text(json.dumps(result), encoding="utf-8")
             report = finalize_job(output)
             self.assertEqual(report["comparison"]["differentPixelFraction"], 0)
@@ -45,7 +46,31 @@ class NativeJobTests(unittest.TestCase):
             prepare_job(output)
             original = (output / "layout.json").read_bytes()
             layout = json.loads(original)
-            (output / "native-render/result.json").write_text(json.dumps({"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "nodes": []}), encoding="utf-8")
+            job = json.loads((output / "native-render/job.json").read_text(encoding="utf-8"))
+            (output / "native-render/result.json").write_text(json.dumps({"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "jobId": job["jobId"], "nodes": []}), encoding="utf-8")
             with self.assertRaises(ExportError):
+                finalize_job(output)
+            self.assertEqual((output / "layout.json").read_bytes(), original)
+
+    def test_new_native_job_rejects_old_complete_result_for_same_psd(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, output = root / "page.psd", root / "export"
+            make_fixture(source)
+            export_psd(source, output)
+            script = prepare_job(output, automatic=True)
+            plan = json.loads(script.read_text(encoding="utf-8").splitlines()[1][len("var plan = "):-1])
+            self.assertTrue(plan["quiet"])
+            layout = json.loads((output / "layout.json").read_text(encoding="utf-8"))
+            nodes = []
+            for node in layout["nodes"]:
+                if node["asset"]:
+                    shutil.copyfile(output / node["asset"], output / "native-render" / ("img_" + node["id"] + ".png"))
+                    nodes.append({"id": node["id"], "rect": node["rect"]})
+            result = {"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "jobId": plan["jobId"], "nodes": nodes}
+            (output / "native-render/result.json").write_text(json.dumps(result), encoding="utf-8")
+            original = (output / "layout.json").read_bytes()
+            prepare_job(output, automatic=True)
+            with self.assertRaisesRegex(ExportError, "上一次任务"):
                 finalize_job(output)
             self.assertEqual((output / "layout.json").read_bytes(), original)

@@ -88,7 +88,7 @@ class SmartObjectTests(unittest.TestCase):
                     sx, sy, tx, ty = node["sourceTransform"]
                     rect = node["rect"]
                     native_nodes.append({"id": node["id"], "rect": {"x": round((rect["x"]-tx)/sx), "y": round((rect["y"]-ty)/sy), "width": round(rect["width"]/sx), "height": round(rect["height"]/sy)}})
-                (root / "export/native-render/result.json").write_text(json.dumps({"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "nodes": native_nodes}), encoding="utf-8")
+                (root / "export/native-render/result.json").write_text(json.dumps({"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "jobId": plan["jobId"], "nodes": native_nodes}), encoding="utf-8")
                 finalized = finalize_job(root / "export")
                 self.assertEqual(finalized["comparison"]["differentPixelFraction"], 0)
                 self.assertEqual(finalized["spriteCount"], 2)

@@ -97,11 +97,11 @@
         var result = new File(plan.destination + "/result.json");
         result.encoding = "UTF8";
         if (!result.open("w")) throw new Error("Cannot write native result.");
-        result.write(stringify({documentId: plan.documentId, sourceSha256: plan.sourceSha256, nodes: exported}));
+        result.write(stringify({documentId: plan.documentId, sourceSha256: plan.sourceSha256, jobId: plan.jobId, nodes: exported}));
         result.close();
-        alert("Auto UI: Native export finished. Return to Auto UI and finalize the Photoshop result.");
+        if (!plan.quiet) alert("Auto UI: Native export finished. Return to Auto UI and finalize the Photoshop result.");
     } catch (error) {
-        alert("Auto UI native export failed: " + error.message);
+        if (!plan.quiet) alert("Auto UI native export failed: " + error.message);
         throw error;
     } finally {
         if (raster) raster.close(SaveOptions.DONOTSAVECHANGES);

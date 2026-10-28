@@ -8,6 +8,8 @@
 
 本轮问题、修复与尚未验收项见 [签到试用记录](docs/usability/checkin-trial.md)。这是一份可继续接业务的视觉 Prefab；签到奖励逻辑、可复用 DayItem 和动态文字尚未完成。原始切图仍有视觉差异，不能据此认定原稿还原已验收。
 
+v0.3.1 新增 Windows「一键 PS 渲染并合并」：通过本机 COM 接口自动启动/连接 PS、执行脚本和回填。自动选择 32/64 位接口，无需安装额外 Python 包。当前机器的 Photoshop CC 2018（32 位）因缺少依赖无法启动，已验证错误回报；完整原生渲染仍待安装修复后验收。详见 [PS 自动调用记录](docs/usability/photoshop-automation.md)。
+
 ## 智能对象与重复素材
 
 - 默认展开一层内嵌 PSD/PSB 智能对象；桌面界面、CLI `--smart-depth` 或配置 `smartDepth` 可设为 0–4。0 保留整图。
@@ -35,7 +37,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 ## 第一步：切图和信息
 
-v0.3 Windows 分发位置：`dist/v0.3/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
+当前 Windows 分发位置：`dist/v0.3.1/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
 1. 选择分层 PSD 或 PSB。
 2. 为每份 PSD 选择独立、空的导出目录。再次导出选择同一个目录。
@@ -91,6 +93,8 @@ v0.3 Windows 分发位置：`dist/v0.3/AutoUI/AutoUI.exe`。双击打开桌面�
 
 第三方 PSD 合成对部分图层效果、调整层和字体渲染支持不完整。复杂稿件建议用以下补充入口：
 
+Windows 安装好且能正常启动 Photoshop 后，打开原始切图包 →「可选：PS 高保真」→「一键 PS 渲染并合并」。无需手动启动 PS 或选择 JSX，完成后重新生成组装包。PS 进程必须运行，窗口可能显示；不承诺无窗口运行。工具不自动关闭 PS 或用户已有文档。也可使用以下手动步骤：
+
 1. 完成普通导出，在“可选：PS 高保真”页点击“生成 Photoshop 原生脚本”。
 2. 在安装 Photoshop 的机器上，选择“文件 → 脚本 → 浏览”，运行导出目录中的 `photoshop-export.jsx`。
 3. 任务自动提取需要的内嵌文档到 `native-render/inputs`，脚本按对应文档中的 layer ID 隔离原生渲染，保留基底的剪贴依赖，只操作临时副本。
@@ -105,6 +109,7 @@ AutoUI.exe export 'D:\art\page.psd' --output 'D:\art\page_export'
 AutoUI.exe export 'D:\art\page.psd' --output 'D:\art\page_export' --config 'D:\art\page.config.json'
 AutoUI.exe photoshop-job 'D:\art\page_export'
 AutoUI.exe finalize-photoshop 'D:\art\page_export'
+AutoUI.exe photoshop-render 'D:\art\page_export'
 ```
 
 `--strict` 遇到待人工检查项返回退出码 2，导出结果仍保留；解析失败返回 1；普通导出成功返回 0。标准输出为 JSON，进度走标准错误，便于编辑器、CI 或服务调用。
@@ -163,7 +168,7 @@ python -m venv .venv
 $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
-powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.3
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.3.1
 ```
 
 打包采用目录分发，避免科学计算依赖每次启动解压。构建依赖固定在 requirements-build.txt，当前完整环境记录在 requirements-lock.txt。原始 PSD、测试生成物、EXE、Unity 验证工程均不提交 Git。没有配置远程仓库或上传源文件。

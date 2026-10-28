@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import tempfile
+import uuid
 from pathlib import Path
 
 from PIL import Image
@@ -16,7 +17,7 @@ from .resources import ResourceStore
 from .source_tree import SourceContext, map_render
 
 
-def prepare_job(output: str | Path) -> Path:
+def prepare_job(output: str | Path, *, automatic: bool = False) -> Path:
     output = Path(output).resolve()
     layout = read_json(output / "layout.json")
     state = read_json(output / ".auto-ui-state.json")
@@ -60,11 +61,13 @@ def prepare_job(output: str | Path) -> Path:
                       "sourceClipLayerIds": node.get("sourceClipLayerIds", [])})
     nodes.sort(key=lambda node: node["sourceDocument"])
     plan = {"source": str(source), "destination": str(native), "documentId": layout["documentId"],
+            "jobId": uuid.uuid4().hex, "quiet": automatic,
             "sourceSha256": layout["sourceSha256"], "sourceBytes": source.stat().st_size,
             "width": layout["width"], "height": layout["height"], "nodes": nodes}
     template = Path(__file__).with_name("photoshop_export.jsx").read_text(encoding="utf-8")
     script = output / "photoshop-export.jsx"
     script.write_text(template.replace("/*AUTO_UI_PLAN*/", "var plan = " + json.dumps(plan, ensure_ascii=True) + ";"), encoding="utf-8")
+    write_json(native / "job.json", {"jobId": plan["jobId"], "sourceSha256": plan["sourceSha256"]})
     return script
 
 
@@ -76,6 +79,10 @@ def finalize_job(output: str | Path) -> dict:
     state = read_json(output / ".auto-ui-state.json")
     native = output / "native-render"
     result = read_json(native / "result.json")
+    if (native / "job.json").is_file():
+        job = read_json(native / "job.json")
+        if result.get("jobId") != job.get("jobId"):
+            raise ExportError("原生结果属于上一次任务，本次 Photoshop 导出尚未完成。")
     if (result.get("documentId") != layout["documentId"] or result.get("sourceSha256") != layout["sourceSha256"]
             or file_sha256(Path(state["sourcePath"])) != layout["sourceSha256"]):
         raise ExportError("原生结果与当前源文件不匹配，请重新导出。")

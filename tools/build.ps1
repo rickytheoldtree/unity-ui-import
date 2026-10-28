@@ -10,7 +10,7 @@ if (!$SkipInstall) {
     & .venv/Scripts/python.exe -m pip install -r requirements-build.txt
     if ($LASTEXITCODE -ne 0) { throw '依赖安装失败' }
 }
-& .venv/Scripts/python.exe -m PyInstaller --noconfirm --clean --onedir --console --name AutoUI --distpath $distRoot --paths src --add-data 'src/auto_ui/photoshop_export.jsx;auto_ui' --collect-all psd_tools --collect-all aggdraw launcher.py
+& .venv/Scripts/python.exe -m PyInstaller --noconfirm --clean --onedir --console --name AutoUI --distpath $distRoot --paths src --add-data 'src/auto_ui/photoshop_export.jsx;auto_ui' --add-data 'src/auto_ui/photoshop_runner.ps1;auto_ui' --collect-all psd_tools --collect-all aggdraw launcher.py
 if ($LASTEXITCODE -ne 0) { throw 'EXE 构建失败' }
 Copy-Item -LiteralPath README.md -Destination (Join-Path $artifactDirectory 'README.md')
 Copy-Item -LiteralPath docs/FORMAT.md -Destination (Join-Path $artifactDirectory 'FORMAT.md')

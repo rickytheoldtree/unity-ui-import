@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auto-ui-pipeline"
-version = "0.3.0"
+version = "0.3.1"
 description = "PSD/PSB to stable sprites and Unity uGUI prefabs"
 requires-python = ">=3.11"
 dependencies = ["psd-tools[composite]==1.26.0"]
@@ -16,4 +16,4 @@ auto-ui = "auto_ui.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-auto_ui = ["*.jsx"]
+auto_ui = ["*.jsx", "*.ps1"]
