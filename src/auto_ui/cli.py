@@ -11,6 +11,10 @@ from .exporter import ExportError, export_psd, read_json
 
 
 def main(argv=None):
+    # Windows 打包程序也固定输出 UTF-8，便于各引擎和服务读取 JSON/中文进度。
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="Auto UI：PSD/PSB → 跨引擎切图和布局包")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command")
