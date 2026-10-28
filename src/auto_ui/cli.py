@@ -1,0 +1,52 @@
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from . import __version__
+from .exporter import ExportError, export_psd, read_json
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Auto UI：PSD/PSB → 跨引擎切图和布局包")
+    parser.add_argument("--version", action="version", version=__version__)
+    commands = parser.add_subparsers(dest="command")
+    export = commands.add_parser("export", help="导出切图和引擎无关布局")
+    export.add_argument("source", type=Path)
+    export.add_argument("--output", "-o", required=True, type=Path)
+    export.add_argument("--config", type=Path)
+    export.add_argument("--strict", action="store_true", help="需要人工检查时返回退出码 2，导出包仍保留")
+    commands.add_parser("gui", help="打开本地桌面界面")
+    job = commands.add_parser("photoshop-job", help="生成 Photoshop 原生导出脚本")
+    job.add_argument("output", type=Path, help="第一步已有导出包的目录")
+    native = commands.add_parser("finalize-photoshop", help="合并 Photoshop 原生导出结果并重新检查效果")
+    native.add_argument("output", type=Path)
+    args = parser.parse_args(argv)
+    if args.command in (None, "gui"):
+        from .gui import launch
+        launch()
+        return 0
+    logging.basicConfig(level=logging.ERROR)
+    try:
+        if args.command == "photoshop-job":
+            from .photoshop import prepare_job
+            print(prepare_job(args.output))
+            return 0
+        if args.command == "finalize-photoshop":
+            from .photoshop import finalize_job
+            print(json.dumps(finalize_job(args.output), ensure_ascii=False))
+            return 0
+        result = export_psd(args.source, args.output, read_json(args.config) if args.config else None,
+                            progress=lambda message: print(message, file=sys.stderr, flush=True))
+        print(json.dumps(result, ensure_ascii=False))
+        return 2 if args.strict and result["reviewRequired"] else 0
+    except (ExportError, OSError, ValueError, RuntimeError) as exc:
+        print(f"导出失败：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

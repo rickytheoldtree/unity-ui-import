@@ -1,0 +1,13 @@
+* text=auto
+*.py text eol=lf
+*.cs text eol=lf
+*.jsx text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.meta text eol=lf whitespace=-blank-at-eol
+*.asmdef text eol=lf
+*.toml text eol=lf
+*.png binary
+*.psd binary
+*.psb binary

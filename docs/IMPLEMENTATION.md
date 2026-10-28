@@ -14,6 +14,6 @@
 
 ## 技术选择
 
-首版选择离线 Python 引擎 + Tk 桌面窗口 + PyInstaller Windows 分发。无需上传美术资源、部署服务、安装 Photoshop；同一个 CLI 可供 CI 或后续服务调用。复杂 Photoshop 特效不是第三方 PSD 渲染器的强项，因此记录风险、比较缓存原图与重组结果，Unity 默认拒绝未经确认的结果。以后可添加 Photoshop 原生渲染后端，复用同一数据协议。
+首版选择离线 Python 引擎 + Tk 桌面窗口 + PyInstaller Windows 分发。无需上传美术资源或部署服务；普通导出无需 Photoshop，同一个 CLI 可供 CI 或后续服务调用。复杂 Photoshop 特效不是第三方 PSD 渲染器的强项，因此记录风险、比较缓存原图与重组结果，Unity 默认拒绝未经确认的结果。已提供可选 Photoshop 原生脚本任务及结果回填，复用同一数据协议；脚本尚未在 Photoshop 实机验证。
 
 资源文件统一用稳定图层 ID 命名，与美术名字解耦。保留 sourceName/sourcePath，显示名与资源身份分开。普通名字不推测按钮语义；通过独立配置的节点类型覆盖指定。有效 PSD layer ID 在重命名、移动后保持身份；缺少/重复 ID 时退化为路径序号身份并明确报告重排风险。
