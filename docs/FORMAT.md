@@ -88,7 +88,7 @@ Unity 以 PNG 内容摘要索引 SharedSprites 纹理。相同纹理和九宫格
 - `id` 是同一源文档下的组装方案身份。衍生 documentId 由源 documentId 和配置 id 确定；只改组件名字或输出路径不会改变身份。
 - `sourceDocumentId` 防止把某页配置误用到另一页。示例节点 ID 必须替换成当前包中的真实 ID。
 - `excludeSubtrees` 排除节点及后代；`retainSubtrees` 让指定子树在被排除的祖先内仍保留，并挂回最近保留祖先。全局坐标不变，保留规则优先。
-- `nodes` 支持 `name/kind/fit/visible/role/raycastTarget`。`role` 为 AI 或后续组件处理保留提示，当前不自动创建 DayItem 等业务组件。
+- `nodes` 支持 `name/kind/fit/visible/role/raycastTarget/reuse`。`reuse` 是项目内的 PNG 路径，导入计划会改为复用该素材，用于与项目已有素材只差渲染舍入的图。`role` 为 AI 或后续组件处理保留提示，当前不自动创建 DayItem 等业务组件。
 - `fit=true` 用所有可见子图片的覆盖范围收紧容器，避免 PSD 分组的超大逻辑框变成点击区域。只支持没有自身图片的容器，不裁切 PNG。
 - 修改后的节点名字需唯一。源 id、sourceName/sourcePath 保留；素材继续按精确像素去重。
 - 必须输出到与源包没有父子关系的独立目录；只有带匹配 `.auto-ui-compose.json` 标记的既有输出才可更新。

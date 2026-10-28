@@ -102,14 +102,18 @@ def compose_package(package: str | Path, output: str | Path, recipe: dict | None
             parent = nodes_by_id[parent].get("parentId", "")
         node["parentId"] = parent
         settings = overrides.get(node["id"], {})
-        if not isinstance(settings, dict) or set(settings) - {"name", "kind", "fit", "visible", "role", "raycastTarget"}:
+        if not isinstance(settings, dict) or set(settings) - {"name", "kind", "fit", "visible", "role", "raycastTarget", "reuse"}:
             raise ExportError("节点组装配置包含未知字段：" + node["id"])
         for flag in ("fit", "visible", "raycastTarget"):
             if flag in settings and type(settings[flag]) is not bool:
                 raise ExportError(node["id"] + "." + flag + " 必须是布尔值。")
+        reuse = settings.get("reuse")
+        if reuse is not None and (not isinstance(reuse, str) or not reuse.startswith("Assets/") or not reuse.endswith(".png")
+                                  or not node.get("asset") or ".." in reuse.split("/")):
+            raise ExportError(node["id"] + ".reuse 必须是项目内的 PNG 路径（Assets/…png），且只用于图片节点。")
         if settings.get("kind", node["kind"]) not in ("image", "group", "button", "text"):
             raise ExportError("未知节点类型：" + node["id"])
-        for key in ("name", "kind", "visible", "role", "raycastTarget"):
+        for key in ("name", "kind", "visible", "role", "raycastTarget", "reuse"):
             if key in settings:
                 node[key] = settings[key]
         name = node.get("name", node["id"])

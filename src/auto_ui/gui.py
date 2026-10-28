@@ -1,62 +1,243 @@
+"""Desktop window: cut the PSD, check fidelity (optionally with Photoshop), then hand the package to AI."""
 from __future__ import annotations
 
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from .composition import compose_package, open_package, recipe_template
-from .exporter import export_psd, read_json, write_json
+from . import __version__
+from .composition import open_package
+from .exporter import export_psd, read_json
 from .session import load_session, save_session
+
+FONT = "Microsoft YaHei UI"
+SKILL = "auto-ui-import"
+
+
+def package_summary(package: dict) -> dict:
+    """What the window shows about a package: sprite count, fidelity and the Photoshop option."""
+    layout, report = package["layout"], package["report"]
+    images = [node for node in layout["nodes"] if node.get("asset")]
+    # A composed package compares against the source package; it has no PSD of its own.
+    comparison = report.get("comparison") or report.get("sourceComparison") or {}
+    backend = layout.get("renderBackend", "psd-tools")
+    native = [node for node in images if node.get("nativeReasons", True)]
+    return {"images": len(images), "sprites": report.get("spriteCount", len(layout.get("assets", []))),
+            "difference": comparison.get("differentPixelFraction"), "review": bool(layout.get("reviewRequired")),
+            "backend": backend, "native": len(native), "hasSource": bool(package["state"].get("sourcePath")),
+            "composed": (Path(package["directory"]) / ".auto-ui-compose.json").is_file()}
+
+
+def readme_path() -> Path:
+    # The packaged EXE ships README.md next to it; a source checkout keeps it at the repository root.
+    return Path(sys.executable).parent / "README.md" if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "README.md"
+
+
+def ai_instruction(package: str, project: str, module: str) -> str:
+    lines = [f"/{SKILL}", f"导出包：{package}"]
+    if project:
+        lines.append(f"Unity 项目：{project}")
+    lines.append(f"模块：{module}" if module else "模块：（由 AI 根据界面判断）")
+    return "\n".join(lines)
 
 
 def launch():
     root = tk.Tk()
-    root.title("Auto UI · 切图与引擎组装准备")
-    root.geometry("900x760")
-    root.minsize(800, 680)
-    frame = ttk.Frame(root, padding=20)
-    frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text="Auto UI", font=("Microsoft YaHei UI", 20, "bold")).pack(anchor="w")
-    ttk.Label(frame, text="已有切图包可直接继续整理，无需重新导出 PSD。素材可供 Unity、Cocos、Godot 使用。").pack(anchor="w", pady=(4, 12))
-    current_package, prepared_package = None, None
-    running = False
-    events = queue.Queue()
-    source, output, config, recipe, prepared_output = [tk.StringVar() for _ in range(5)]
-    selected = tk.StringVar(value="尚未打开导出包")
-    status = tk.StringVar(value="选择 PSD 开始切图，或打开已有导出包继续。")
+    root.title(f"Auto UI {__version__}")
+    root.geometry("780x700")
+    root.minsize(720, 640)
+    root.option_add("*Font", (FONT, 10))
+    style = ttk.Style(root)
+    style.configure("Step.TLabelframe.Label", font=(FONT, 11, "bold"))
+    style.configure("Hint.TLabel", foreground="#666666")
+    style.configure("Good.TLabel", foreground="#1a7f37")
+    style.configure("Warn.TLabel", foreground="#b35900")
+    style.configure("Primary.TButton", font=(FONT, 10, "bold"), padding=(14, 4))
+
+    events: queue.Queue = queue.Queue()
+    state = {"package": None, "running": False}
+    psd, output, project, module, config = [tk.StringVar() for _ in range(5)]
     smart_depth = tk.StringVar(value="1")
-    controls = []
-    top = ttk.Frame(frame)
-    top.pack(fill="x", pady=(0, 10))
-    ttk.Entry(top, textvariable=selected, state="readonly").pack(side="left", fill="x", expand=True)
+    status = tk.StringVar(value="选择 PSD 开始切图，或打开已有导出包。")
+    busy_controls: list = []
 
     def remember():
+        package = state["package"]
         try:
-            save_session({"package": str(current_package["directory"]) if current_package else "",
-                          "recipe": recipe.get(), "preparedOutput": prepared_output.get()})
+            save_session({"package": str(package["directory"]) if package else "", "psd": psd.get(),
+                          "output": output.get(), "project": project.get(), "module": module.get()})
         except OSError:
             pass
 
-    def use_package(path, restore=False):
-        nonlocal current_package, prepared_package
-        current_package = open_package(path)
-        prepared_package = None
-        directory = current_package["directory"]
-        selected.set(str(directory))
-        output.set(str(directory))
-        source.set(current_package["state"].get("sourcePath", ""))
-        if not restore:
-            recipe.set(str(directory / "ui.recipe.json") if (directory / "ui.recipe.json").is_file() else "")
-        if not restore or not prepared_output.get():
-            prepared_output.set(str(directory.with_name(directory.name + "_ui")))
-        report = current_package["report"]
-        images = report.get("imageNodeCount", sum(bool(n.get("asset")) for n in current_package["layout"]["nodes"]))
-        assets = report.get("spriteCount", len(current_package["layout"].get("assets", [])))
-        status.set(f"已打开：{images} 个图片节点、{assets} 张素材。可直接准备组装包。" + ("原稿效果待检查。" if current_package["layout"].get("reviewRequired") else ""))
+    frame = ttk.Frame(root, padding=(20, 16))
+    frame.pack(fill="both", expand=True)
+    header = ttk.Frame(frame)
+    header.pack(fill="x")
+    ttk.Label(header, text="Auto UI", font=(FONT, 18, "bold")).pack(side="left")
+    ttk.Label(header, text="切图 → 检查还原 → 交给 AI 导入项目", style="Hint.TLabel").pack(side="left", padx=(12, 0), pady=(8, 0))
+
+    def row(parent, label, variable, browse, button_text="选择…"):
+        line = ttk.Frame(parent)
+        line.pack(fill="x", pady=3)
+        ttk.Label(line, text=label, width=10).pack(side="left")
+        entry = ttk.Entry(line, textvariable=variable)
+        entry.pack(side="left", fill="x", expand=True)
+        button = ttk.Button(line, text=button_text, command=browse, width=8)
+        button.pack(side="left", padx=(8, 0))
+        busy_controls.extend((entry, button))
+        return line
+
+    # 1 · 切图
+    step1 = ttk.LabelFrame(frame, text=" 1  切图 ", style="Step.TLabelframe", padding=(14, 8))
+    step1.pack(fill="x", pady=(14, 0))
+
+    def choose_psd():
+        chosen = filedialog.askopenfilename(filetypes=[("Photoshop", "*.psd *.psb")])
+        if chosen:
+            previous = psd.get()
+            psd.set(chosen)
+            default = str(Path(previous).with_name(Path(previous).stem + "_autoui")) if previous else ""
+            if not output.get() or output.get() == default:
+                output.set(str(Path(chosen).with_name(Path(chosen).stem + "_autoui")))
+
+    row(step1, "PSD / PSB", psd, choose_psd)
+    row(step1, "输出目录", output, lambda: output.set(filedialog.askdirectory() or output.get()), "更改…")
+    advanced = ttk.Frame(step1)
+    show_advanced = tk.BooleanVar(value=False)
+    row(advanced, "切图配置", config, lambda: config.set(filedialog.askopenfilename(filetypes=[("JSON", "*.json")]) or config.get()))
+    depth_line = ttk.Frame(advanced)
+    depth_line.pack(fill="x", pady=3)
+    ttk.Label(depth_line, text="智能对象", width=10).pack(side="left")
+    depth = ttk.Spinbox(depth_line, from_=0, to=4, textvariable=smart_depth, width=4)
+    depth.pack(side="left")
+    ttk.Label(depth_line, text="展开层数，0 表示保留整图", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+    busy_controls.append(depth)
+    actions1 = ttk.Frame(step1)
+    actions1.pack(fill="x", pady=(8, 0))
+
+    def toggle_advanced():
+        if show_advanced.get():
+            advanced.pack(fill="x", before=actions1)
+        else:
+            advanced.pack_forget()
+
+    export_button = ttk.Button(actions1, text="开始切图", style="Primary.TButton", command=lambda: export())
+    export_button.pack(side="left")
+    advanced_toggle = ttk.Checkbutton(actions1, text="高级选项", variable=show_advanced, command=toggle_advanced)
+    advanced_toggle.pack(side="left", padx=(12, 0))
+    open_button = ttk.Button(actions1, text="打开已有导出包…", command=lambda: browse_package())
+    open_button.pack(side="right")
+    busy_controls.extend((export_button, advanced_toggle, open_button))
+
+    # 2 · 检查还原
+    step2 = ttk.LabelFrame(frame, text=" 2  检查还原效果 ", style="Step.TLabelframe", padding=(14, 8))
+    step2.pack(fill="x", pady=(12, 0))
+    package_label = ttk.Label(step2, text="尚未切图。", font=(FONT, 10, "bold"))
+    package_label.pack(anchor="w")
+    package_path = ttk.Label(step2, text="", style="Hint.TLabel", wraplength=700)
+    package_path.pack(anchor="w")
+    fidelity = ttk.Label(step2, text="")
+    fidelity.pack(anchor="w", pady=(2, 6))
+    actions2 = ttk.Frame(step2)
+    actions2.pack(fill="x")
+    report_button = ttk.Button(actions2, text="查看效果报告", command=lambda: open_in_browser("report.html"))
+    report_button.pack(side="left")
+    folder_button = ttk.Button(actions2, text="打开文件夹", command=lambda: os.startfile(str(state["package"]["directory"])))
+    folder_button.pack(side="left", padx=(8, 0))
+    photoshop_line = ttk.Frame(step2)
+    photoshop_line.pack(fill="x", pady=(8, 0))
+    photoshop_button = ttk.Button(photoshop_line, text="用 Photoshop 渲染", command=lambda: render_photoshop())
+    photoshop_button.pack(side="left")
+    photoshop_hint = ttk.Label(photoshop_line, text="", style="Hint.TLabel", wraplength=560)
+    photoshop_hint.pack(side="left", padx=(10, 0))
+    package_controls = [report_button, folder_button, photoshop_button]
+
+    # 3 · 交给 AI
+    step3 = ttk.LabelFrame(frame, text=" 3  交给 AI 导入项目 ", style="Step.TLabelframe", padding=(14, 8))
+    step3.pack(fill="x", pady=(12, 0))
+    row(step3, "Unity 项目", project, lambda: project.set(filedialog.askdirectory(title="选择 Unity 项目根目录") or project.get()))
+    module_line = ttk.Frame(step3)
+    module_line.pack(fill="x", pady=3)
+    ttk.Label(module_line, text="模块", width=10).pack(side="left")
+    module_entry = ttk.Entry(module_line, textvariable=module, width=24)
+    module_entry.pack(side="left")
+    ttk.Label(module_line, text="例如 CheckIn；可留空，由 AI 判断", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+    busy_controls.append(module_entry)
+    instruction = tk.Text(step3, height=4, relief="solid", borderwidth=1, background="#f6f6f6", font=("Consolas", 10))
+    instruction.pack(fill="x", pady=(6, 6))
+    actions3 = ttk.Frame(step3)
+    actions3.pack(fill="x")
+    copy_button = ttk.Button(actions3, text="复制给 AI 的指令", style="Primary.TButton", command=lambda: copy_instruction())
+    copy_button.pack(side="left")
+    ttk.Label(actions3, text="在 Unity 项目目录打开 Claude Code，粘贴后由 AI 整理、导入并接入界面。",
+              style="Hint.TLabel", wraplength=480).pack(side="left", padx=(10, 0))
+    package_controls.append(copy_button)
+
+    # 状态
+    footer = ttk.Frame(frame)
+    footer.pack(fill="both", expand=True, pady=(12, 0))
+    status_line = ttk.Frame(footer)
+    status_line.pack(fill="x")
+    ttk.Label(status_line, textvariable=status, wraplength=600).pack(side="left", fill="x", expand=True)
+    show_log = tk.BooleanVar(value=False)
+    log = tk.Text(footer, height=6, state="disabled", relief="solid", borderwidth=1, font=(FONT, 9))
+    ttk.Checkbutton(status_line, text="显示日志", variable=show_log,
+                    command=lambda: log.pack(fill="both", expand=True, pady=(6, 0)) if show_log.get() else log.pack_forget()).pack(side="right")
+    progress = ttk.Progressbar(footer, mode="indeterminate")
+
+    def refresh_instruction(*_):
+        package = state["package"]
+        instruction.configure(state="normal")
+        instruction.delete("1.0", "end")
+        instruction.insert("1.0", ai_instruction(str(package["directory"]), project.get().strip(), module.get().strip())
+                           if package else "切图完成后，这里会生成交给 AI 的指令。")
+        instruction.configure(state="disabled")
+
+    for variable in (project, module):
+        variable.trace_add("write", refresh_instruction)
+
+    def refresh_package():
+        package = state["package"]
+        enabled = package is not None and not state["running"]
+        for control in package_controls:
+            control.configure(state="normal" if enabled else "disabled")
+        refresh_instruction()
+        if not package:
+            package_label.configure(text="尚未切图。")
+            package_path.configure(text="")
+            fidelity.configure(text="")
+            photoshop_hint.configure(text="")
+            return
+        info = package_summary(package)
+        directory = Path(package["directory"])
+        package_label.configure(text=f"{directory.name}：{info['images']} 张切图，{info['sprites']} 张独立素材" + ("（组装包）" if info["composed"] else ""))
+        package_path.configure(text=str(directory.parent))
+        if info["difference"] is None:
+            fidelity.configure(text="没有可比较的 PSD 合成图，请在报告里人工检查。", style="Warn.TLabel")
+        elif info["review"]:
+            fidelity.configure(text=f"重组图与 PSD 有 {info['difference']:.1%} 像素超出容差，请查看报告确认是否可以接受。", style="Warn.TLabel")
+        else:
+            fidelity.configure(text=f"还原检查通过（差异 {info['difference']:.2%}）。", style="Good.TLabel")
+        if info["backend"] in ("photoshop", "hybrid"):
+            photoshop_hint.configure(text="已用 Photoshop 渲染。稿件或效果有修改时，重新切图后再渲染。")
+        elif info["composed"] or not info["hasSource"]:
+            photoshop_hint.configure(text="Photoshop 渲染需要从原始导出包开始，请打开切图时生成的目录。" if info["composed"]
+                                     else "这个包没有记录源 PSD，不能用 Photoshop 渲染。")
+            photoshop_button.configure(state="disabled")
+        elif info["native"]:
+            photoshop_hint.configure(text=f"{info['native']} 张含阴影、描边、调整层等效果，psd-tools 可能还原不准。用本机 Photoshop 重新渲染这些切图。")
+        else:
+            photoshop_hint.configure(text="没有需要 Photoshop 的效果，当前结果已与 Photoshop 一致。")
+            photoshop_button.configure(state="disabled")
+
+    def use_package(path):
+        state["package"] = open_package(path)
+        refresh_package()
         remember()
 
     def browse_package():
@@ -64,57 +245,25 @@ def launch():
         if directory:
             try:
                 use_package(directory)
+                status.set("已打开导出包。")
             except Exception as exc:
                 messagebox.showerror("无法打开导出包", str(exc))
 
-    open_button = ttk.Button(top, text="打开已有导出包", command=browse_package)
-    open_button.pack(side="right", padx=(8, 0))
-    controls.append(open_button)
-    notebook = ttk.Notebook(frame)
-    notebook.pack(fill="both", expand=True)
-    export_tab, compose_tab, native_tab = [ttk.Frame(notebook, padding=14) for _ in range(3)]
-    notebook.add(export_tab, text="PSD 切图")
-    notebook.add(compose_tab, text="组装准备")
-    notebook.add(native_tab, text="可选：PS 高保真")
-
-    def field(parent, title, variable, browse):
-        ttk.Label(parent, text=title).pack(anchor="w")
-        row = ttk.Frame(parent)
-        row.pack(fill="x", pady=(4, 12))
-        entry = ttk.Entry(row, textvariable=variable)
-        entry.pack(side="left", fill="x", expand=True)
-        browse_button = ttk.Button(row, text="选择…", command=browse)
-        browse_button.pack(side="right", padx=(8, 0))
-        controls.extend((entry, browse_button))
-
-    def source_browse():
-        previous = source.get()
-        chosen = filedialog.askopenfilename(filetypes=[("Photoshop", "*.psd *.psb")])
-        if chosen:
-            old_default = str(Path(previous).with_name(Path(previous).stem + "_autoui")) if previous else ""
-            source.set(chosen)
-            if not output.get() or Path(output.get()) == Path(old_default):
-                output.set(str(Path(chosen).with_name(Path(chosen).stem + "_autoui")))
-
-    field(export_tab, "分层 PSD / PSB", source, source_browse)
-    field(export_tab, "切图输出目录", output, lambda: output.set(filedialog.askdirectory() or output.get()))
-    field(export_tab, "切图配置（可选）", config,
-          lambda: config.set(filedialog.askopenfilename(filetypes=[("JSON", "*.json")]) or config.get()))
-    row = ttk.Frame(export_tab)
-    row.pack(fill="x", pady=(0, 12))
-    ttk.Label(row, text="智能对象展开层数：0 保留整图；配置文件可覆盖").pack(side="left")
-    depth_control = ttk.Spinbox(row, from_=0, to=4, textvariable=smart_depth, width=4)
-    depth_control.pack(side="right")
-    controls.append(depth_control)
+    def open_in_browser(name):
+        path = Path(state["package"]["directory"]) / name
+        if path.is_file():
+            webbrowser.open(path.as_uri())
 
     def start(work, label):
-        nonlocal running
-        if running:
+        if state["running"]:
             return
-        running = True
+        state["running"] = True
         status.set(label)
-        for button in controls:
-            button.configure(state="disabled")
+        for control in busy_controls + package_controls:
+            control.configure(state="disabled")
+        progress.pack(fill="x", pady=(6, 0), before=log if show_log.get() else None)
+        progress.start(12)
+
         def worker():
             try:
                 work()
@@ -123,103 +272,59 @@ def launch():
         threading.Thread(target=worker, daemon=True).start()
 
     def export():
-        values = source.get(), output.get(), config.get(), smart_depth.get()
+        values = psd.get().strip(), output.get().strip(), config.get().strip(), smart_depth.get()
         if not values[0] or not values[1]:
-            messagebox.showerror("缺少输入", "请选择 PSD 和切图输出目录。已有导出包可直接在“组装准备”继续。")
+            messagebox.showerror("缺少输入", "请选择 PSD 和输出目录。")
             return
+        remember()
+
         def work():
             options = read_json(Path(values[2])) if values[2] else {}
             options.setdefault("smartDepth", int(values[3]))
             result = export_psd(values[0], values[1], options, lambda value: events.put(("progress", value)))
-            events.put(("exported", result))
+            events.put(("done", (result["output"], "切图完成。请查看还原效果，需要时用 Photoshop 渲染。")))
         start(work, "正在读取 PSD…")
-    button = ttk.Button(export_tab, text="导出切图与布局", command=export)
-    button.pack(anchor="w")
-    controls.append(button)
 
-    ttk.Label(compose_tab, text="在已有切图上整理组件名称、按钮类型、点击区域和参考背景，通常几秒即可完成。", wraplength=790).pack(anchor="w", pady=(0, 12))
-    field(compose_tab, "组装配置 ui.recipe.json（可选，可由 AI 根据 layout.json 填写）", recipe,
-          lambda: recipe.set(filedialog.askopenfilename(filetypes=[("JSON", "*.json")]) or recipe.get()))
-    field(compose_tab, "组装包独立目录", prepared_output,
-          lambda: prepared_output.set(filedialog.askdirectory() or prepared_output.get()))
+    def render_photoshop():
+        directory = str(state["package"]["directory"])
 
-    def create_template():
-        if not current_package:
-            messagebox.showerror("需要导出包", "请先打开已有导出包。")
-            return
-        chosen = filedialog.asksaveasfilename(title="创建组装配置", initialdir=str(current_package["directory"]), initialfile="ui.recipe.json", defaultextension=".json")
-        if chosen:
-            if Path(chosen).exists():
-                messagebox.showinfo("配置已存在", "已有配置不会被模板覆盖。可直接选择现有配置，或换一个文件名。")
-                return
-            write_json(Path(chosen), recipe_template(current_package["directory"]))
-            recipe.set(chosen)
-            remember()
-            status.set("配置模板已生成。可交给 AI 标记组件、按钮和需要排除的参考层。")
-
-    def compose():
-        if not current_package or not prepared_output.get():
-            messagebox.showerror("需要导出包", "请先打开已有导出包并选择组装包目录。")
-            return
-        values = str(current_package["directory"]), prepared_output.get(), recipe.get()
-        remember()
         def work():
-            result = compose_package(values[0], values[1], read_json(Path(values[2])) if values[2] else None,
-                                     lambda value: events.put(("progress", value)))
-            events.put(("composed", result))
-        start(work, "正在准备引擎组装包…")
-    actions = ttk.Frame(compose_tab)
-    actions.pack(fill="x", pady=(4, 10))
-    for label, command in (("生成配置模板", create_template), ("生成引擎组装包", compose)):
-        button = ttk.Button(actions, text=label, command=command)
-        button.pack(side="left", padx=(0, 10))
-        controls.append(button)
-    ttk.Label(compose_tab, text="Unity 中将组装包目录或 layout.json 拖入 Tools → Auto UI 窗口。业务回调由项目接入。", wraplength=790).pack(anchor="w")
+            from .photoshop_automation import run_photoshop
+            result = run_photoshop(directory, progress=lambda value: events.put(("progress", value)))
+            events.put(("done", (result["output"], f"Photoshop 渲染完成：{result.get('nativeNodeCount', result['imageNodeCount'])} 张切图已更新。")))
+        start(work, "正在准备 Photoshop 任务…")
 
-    ttk.Label(native_tab, text="用于改善阴影、描边、调整层等 Photoshop 效果。需要安装 Photoshop；普通切图无需此步骤。", wraplength=790).pack(anchor="w", pady=(0, 12))
-    ttk.Label(native_tab, text="打开原始切图包后，可一键调用已安装的 PS 并合并结果。\n无需手动启动或选择脚本；运行时 PS 进程必须存在，窗口可能显示。\n完成后重新生成组装包。手动脚本入口仍可使用。", wraplength=790).pack(anchor="w", pady=(0, 14))
-    def native(finalize=False, automatic=False):
-        if not current_package or not current_package["state"].get("sourcePath"):
-            messagebox.showinfo("需要原始切图包", "请打开带源 PSD 记录的原始导出包。组装包的高保真更新应从原始包开始。")
+    def copy_instruction():
+        root.clipboard_clear()
+        root.clipboard_append(instruction.get("1.0", "end").strip())
+        remember()
+        status.set("指令已复制。在 Unity 项目目录打开 Claude Code 并粘贴。")
+
+    def manual_photoshop(finalize):
+        if not state["package"]:
+            messagebox.showinfo("需要导出包", "请先切图或打开导出包。")
             return
-        directory = str(current_package["directory"])
+        directory = str(state["package"]["directory"])
+
         def work():
             from .photoshop import finalize_job, prepare_job
-            if automatic:
-                from .photoshop_automation import run_photoshop
-                events.put(("exported", run_photoshop(directory, progress=lambda value: events.put(("progress", value)))))
-            elif finalize:
-                events.put(("exported", finalize_job(directory)))
+            if finalize:
+                result = finalize_job(directory)
+                events.put(("done", (result["output"], "已合并 Photoshop 结果。")))
             else:
-                events.put(("native_job", str(prepare_job(directory))))
-        start(work, "正在处理 Photoshop 原生任务…")
-    for label, command in (("一键 PS 渲染并合并", lambda: native(automatic=True)), ("生成 Photoshop 原生脚本", native), ("合并 Photoshop 导出结果", lambda: native(True))):
-        button = ttk.Button(native_tab, text=label, command=command)
-        button.pack(anchor="w", pady=(0, 10))
-        controls.append(button)
+                events.put(("script", str(prepare_job(directory))))
+        start(work, "正在处理 Photoshop 任务…")
 
-    def open_report(prepared=False):
-        package = prepared_package if prepared else current_package
-        if package:
-            path = Path(package["output"] if prepared else package["directory"]) / "report.html"
-            if path.is_file():
-                webbrowser.open(path.as_uri())
-    footer = ttk.Frame(frame)
-    footer.pack(fill="x", pady=(12, 8))
-    ttk.Button(footer, text="查看当前包报告", command=open_report).pack(side="left")
-    ttk.Button(footer, text="查看组装包报告", command=lambda: open_report(True)).pack(side="left", padx=8)
-    def open_folder(prepared=False):
-        package = prepared_package if prepared else current_package
-        if package:
-            os.startfile(str(package["output"] if prepared else package["directory"]))
-    ttk.Button(footer, text="打开组装包", command=lambda: open_folder(True)).pack(side="right")
-    ttk.Button(footer, text="打开当前包", command=open_folder).pack(side="right", padx=8)
-    ttk.Label(frame, textvariable=status, wraplength=850).pack(anchor="w", pady=(0, 8))
-    log = tk.Text(frame, height=5, state="disabled", font=("Microsoft YaHei UI", 10))
-    log.pack(fill="x")
+    menu = tk.Menu(root)
+    tools = tk.Menu(menu, tearoff=False)
+    tools.add_command(label="手动生成 Photoshop 脚本…", command=lambda: manual_photoshop(False))
+    tools.add_command(label="合并手动 Photoshop 结果", command=lambda: manual_photoshop(True))
+    tools.add_separator()
+    tools.add_command(label="打开使用说明", command=lambda: webbrowser.open(readme_path().as_uri()))
+    menu.add_cascade(label="工具", menu=tools)
+    root.configure(menu=menu)
 
     def pump():
-        nonlocal running, prepared_package
         while not events.empty():
             event, value = events.get_nowait()
             if event == "progress":
@@ -229,39 +334,39 @@ def launch():
                 log.see("end")
                 log.configure(state="disabled")
                 continue
-            running = False
-            for button in controls:
-                button.configure(state="normal")
+            state["running"] = False
+            progress.stop()
+            progress.pack_forget()
+            for control in busy_controls:
+                control.configure(state="normal")
             if event == "error":
-                status.set("处理未完成：" + value)
+                status.set("未完成：" + value)
                 messagebox.showerror("处理未完成", value)
-            elif event == "native_job":
-                status.set("原生脚本已生成，请在 Photoshop 中运行。")
-                messagebox.showinfo("在 Photoshop 中继续", value + "\n\nPhotoshop → 文件 → 脚本 → 浏览。完成后回这里合并结果。")
-            elif event == "exported":
-                use_package(value["output"])
-                notebook.select(compose_tab)
-            elif event == "composed":
-                prepared_package = value
-                status.set(f"组装包完成：{value['nodeCount']} 个节点、{value.get('buttonCount', 0)} 个按钮、{value['spriteCount']} 张素材。可在 Unity 导入 layout.json。")
+            elif event == "script":
+                status.set("Photoshop 脚本已生成。")
+                messagebox.showinfo("在 Photoshop 中继续", value + "\n\nPhotoshop → 文件 → 脚本 → 浏览。完成后在“工具”菜单合并结果。")
+            elif event == "done":
+                directory, message = value
+                use_package(directory)
+                status.set(message)
+            refresh_package()
         root.after(100, pump)
+
     def close():
-        if not running or messagebox.askyesno("正在处理", "关闭将停止工具处理；Photoshop 中已开始的渲染可能继续运行。确定关闭？"):
+        if not state["running"] or messagebox.askyesno("正在处理", "关闭将停止工具处理；Photoshop 中已开始的渲染可能继续运行。确定关闭？"):
             remember()
             root.destroy()
+
     root.protocol("WM_DELETE_WINDOW", close)
     saved = load_session()
+    for variable, key in ((psd, "psd"), (output, "output"), (project, "project"), (module, "module")):
+        variable.set(saved.get(key, ""))
     if saved.get("package"):
         try:
-            recipe.set(saved.get("recipe", ""))
-            prepared_output.set(saved.get("preparedOutput", ""))
-            use_package(saved["package"], restore=True)
-            if (Path(prepared_output.get()) / ".auto-ui-compose.json").is_file():
-                restored = open_package(prepared_output.get())
-                if restored["layout"].get("composition", {}).get("sourceDocumentId") == current_package["layout"]["documentId"]:
-                    prepared_package = {"output": str(restored["directory"])}
-            notebook.select(compose_tab)
+            use_package(saved["package"])
+            status.set("已恢复上次的导出包。")
         except (OSError, ValueError):
-            status.set("上次导出包已移动，请重新打开。")
+            status.set("上次的导出包已移动，请重新打开。")
+    refresh_package()
     root.after(100, pump)
     root.mainloop()

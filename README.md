@@ -2,6 +2,14 @@
 
 本地运行的两阶段工具。第一阶段与引擎无关，第二阶段目前实现 Unity uGUI 导入器。Cocos、Godot 可消费同一份协议，**尚未实现对应引擎的导入器**。
 
+## 使用流程
+
+1. **切图**：双击 `AutoUI.exe`，选择 PSD，点「开始切图」。
+2. **检查还原**：看窗口里的差异提示，点「查看效果报告」确认。稿件有阴影、描边等效果时，点「用 Photoshop 渲染」（需本机 Photoshop，只渲染需要的切图）。
+3. **交给 AI**：选择 Unity 项目，点「复制给 AI 的指令」，在该项目目录打开 Claude Code 粘贴。AI 按 `auto-ui-import` skill 完成页面整理、按项目规范导入、接入面板和验证，需要你决定的事项会停下来问。
+
+首次使用前运行一次发布目录里的 `install-skill.ps1`，把 skill 安装到当前用户（记录 EXE 和 Unity 包的位置）。项目第一次接入时，AI 会起草项目档案并请你确认。
+
 ## v0.3：用真实界面试用，反馈到工具
 
 以“七日签到”导出包完成了一轮隔离 Unity 导入：原始 148 节点、72 张素材，整理后 105 节点、47 张素材、3 个按钮。新增“打开已有导出包”“组装准备”和上次会话恢复；修改组件名、排除参考背景、指定按钮、收紧点击范围时，无需重读 PSD。Unity 支持拖入包目录、语义名字查找和完整画布预览。
@@ -43,10 +51,9 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 当前 Windows 分发位置：`dist/v0.4.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
-1. 选择分层 PSD 或 PSB。
-2. 为每份 PSD 选择独立、空的导出目录。再次导出选择同一个目录。
-3. 点击“第一步：导出切图与信息”。
-4. 打开效果报告，比较 PSD 缓存参考图、切图重组图、差异图。
+1. 选择分层 PSD 或 PSB。输出目录默认是 PSD 旁的 `<名字>_autoui`；每份 PSD 用独立目录，再次导出选同一个目录。
+2. 点击「开始切图」。智能对象展开层数和切图配置在「高级选项」里。
+3. 点击「查看效果报告」，比较 PSD 缓存参考图、切图重组图、差异图。
 
 建议美术交付 RGB / 8 bit / sRGB，并开启 Photoshop“最大兼容性”。首版画布限制 3200 万像素，源文件限制 4 GB。
 
@@ -97,12 +104,12 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 第三方 PSD 合成对部分图层效果、调整层和字体渲染支持不完整。复杂稿件建议用以下补充入口：
 
-Windows 安装好且能正常启动 Photoshop 后，打开原始切图包 →「可选：PS 高保真」→「一键 PS 渲染并合并」。无需手动启动 PS 或选择 JSX，完成后重新生成组装包。PS 进程必须运行，窗口可能显示；不承诺无窗口运行。工具不自动关闭 PS 或用户已有文档。也可使用以下手动步骤：
+Windows 安装好且能正常启动 Photoshop 后，打开原始切图包，在第 2 步点「用 Photoshop 渲染」。无需手动启动 PS 或选择 JSX；之后交给 AI 时会用更新后的切图。PS 进程必须运行，窗口可能显示；不承诺无窗口运行。工具不自动关闭 PS 或用户已有文档。自动调用失败时，可用「工具」菜单的手动入口：
 
-1. 完成普通导出，在“可选：PS 高保真”页点击“生成 Photoshop 原生脚本”。
+1. 完成普通导出，在「工具」菜单点「手动生成 Photoshop 脚本」。
 2. 在安装 Photoshop 的机器上，选择“文件 → 脚本 → 浏览”，运行导出目录中的 `photoshop-export.jsx`。
 3. 任务默认只包含 psd-tools 可能还原不准的切图（图层效果、调整层、混合模式、蒙版羽化/密度、无像素的矢量填充，见节点 `nativeReasons`）；其余切图直接使用 PSD 存储的像素，与 PS 一致。需要全部重渲染时使用 CLI `--all-nodes`。任务自动提取需要的内嵌文档到 `native-render/inputs`，脚本按对应文档中的 layer ID 隔离原生渲染，保留基底的剪贴依赖，只操作临时副本。
-4. 回到工具点击“合并 Photoshop 导出结果”，内部坐标重新映射回主画布、重新精确去重，并检查差异。
+4. 回到工具，在「工具」菜单点「合并手动 Photoshop 结果」，内部坐标重新映射回主画布、重新精确去重，并检查差异。
 
 此入口已实现任务生成、源文件校验、原生结果校验与回填；已通过 Photoshop CC 2018（64 位）小样本实机验证。复杂稿件仍需分别检查效果和耗时。引擎无须知道使用哪个渲染后端。
 
@@ -120,12 +127,13 @@ AutoUI.exe photoshop-render 'D:\art\page_export'
 
 ## 已有切图包：整理组件后再导入
 
-打开 EXE →“打开已有导出包”→“组装准备”，选择 `ui.recipe.json` 和独立输出目录，点击“生成引擎组装包”。可以在没有源 PSD 的情况下继续工作。工具记住上次的包、配置和目录；原始切图包不被覆盖。
+这一步通常由 AI 按 `auto-ui-import` skill 完成，也可以用下面的命令手动操作。可以在没有源 PSD 的情况下继续工作；原始切图包不被覆盖。`sheet` 命令把切图拼成带节点 ID 的缩略图，方便一次看完需要命名的节点。
 
 `examples/checkin.recipe.json` 是本次“七日签到”的具体配置，只能用于对应文档。其他页面先生成自己的模板，再由人或 AI 根据节点信息填写。当前尚无在预览图上点选节点的编辑器，仍需编辑 JSON。
 
 ```powershell
 AutoUI.exe inspect 'D:\art\page_export' --nodes
+AutoUI.exe sheet 'D:\art\page_export' --unnamed -o 'D:\art\unnamed.png'
 AutoUI.exe recipe-template 'D:\art\page_export' -o 'D:\art\page.recipe.json'
 AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D:\art\page_ui'
 ```

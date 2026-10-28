@@ -14,9 +14,10 @@ if (!$SkipInstall) {
 if ($LASTEXITCODE -ne 0) { throw 'EXE 构建失败' }
 Copy-Item -LiteralPath README.md -Destination (Join-Path $artifactDirectory 'README.md')
 Copy-Item -LiteralPath docs/FORMAT.md -Destination (Join-Path $artifactDirectory 'FORMAT.md')
-foreach ($directory in @('unity', 'examples', 'docs')) {
+Copy-Item -LiteralPath tools/install_skill.ps1 -Destination (Join-Path $artifactDirectory 'install-skill.ps1')
+foreach ($directory in @('unity', 'examples', 'docs', 'skills')) {
     $destination = Join-Path $artifactDirectory $directory
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     Get-ChildItem -LiteralPath $directory -Force | Copy-Item -Destination $destination -Recurse -Force
 }
-Write-Output "输出：$artifactDirectory\AutoUI.exe；请分发整个 AutoUI 文件夹。"
+Write-Output "输出：$artifactDirectory\AutoUI.exe；请分发整个 AutoUI 文件夹。安装 AI skill：运行其中的 install-skill.ps1。"

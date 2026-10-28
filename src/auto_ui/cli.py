@@ -43,6 +43,11 @@ def main(argv=None):
     inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
     inspect.add_argument("package", type=Path)
     inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
+    sheet = commands.add_parser("sheet", help="把切图拼成带节点 ID 的缩略图，便于命名和检查")
+    sheet.add_argument("package", type=Path)
+    sheet.add_argument("--output", "-o", required=True, type=Path)
+    sheet.add_argument("--nodes", help="逗号分隔的节点 ID；默认全部图片节点")
+    sheet.add_argument("--unnamed", action="store_true", help="只包含图层名没有含义、也未在配置中命名的节点")
     compose = commands.add_parser("compose", help="按组件配置生成引擎组装包，无需重新切图")
     compose.add_argument("package", type=Path)
     compose.add_argument("--output", "-o", required=True, type=Path)
@@ -79,6 +84,11 @@ def main(argv=None):
             args.output.parent.mkdir(parents=True, exist_ok=True)
             write_json(args.output, recipe_template(args.package))
             print(str(args.output))
+            return 0
+        if args.command == "sheet":
+            from .sheet import contact_sheet
+            nodes = [value.strip() for value in args.nodes.split(",") if value.strip()] if args.nodes else None
+            print(json.dumps(contact_sheet(args.package, args.output, nodes, args.unnamed), ensure_ascii=False))
             return 0
         if args.command == "compose":
             from .composition import compose_package

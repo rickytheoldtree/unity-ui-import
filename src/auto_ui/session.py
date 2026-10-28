@@ -10,7 +10,7 @@ def session_path() -> Path:
 def load_session(path: Path | None = None) -> dict:
     try:
         data = json.loads((path or session_path()).read_text(encoding="utf-8"))
-        return {key: value for key, value in data.items() if key in ("package", "recipe", "preparedOutput") and isinstance(value, str)} if isinstance(data, dict) else {}
+        return {key: value for key, value in data.items() if key in ("package", "psd", "output", "project", "module", "recipe") and isinstance(value, str)} if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 

@@ -109,6 +109,23 @@ class ProjectPlanTests(unittest.TestCase):
         self.assertEqual((renamed["action"], renamed["guid"]), ("keep", "c" * 32))
         self.assertEqual(renamed["renameTo"], "Assets/UI/CheckIn/Sprites/Main/RedPanel.png")
 
+    def test_config_can_reuse_a_near_identical_project_sprite(self):
+        from PIL import Image
+        node = self.images[1]
+        with Image.open(self.package / node["asset"]) as image:
+            image.convert("RGBA").point(lambda value: max(0, value - 1)).save(self.project / "Assets/Shared/Sprites/Red.png")
+        (self.project / "Assets/Shared/Sprites/Red.png.meta").write_text(sprite_meta("d" * 32), encoding="utf-8")
+        layout = json.loads((self.package / "layout.json").read_text(encoding="utf-8"))
+        next(item for item in layout["nodes"] if item["id"] == node["id"])["reuse"] = "Assets/Shared/Sprites/Red.png"
+        (self.package / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+        plan = self.plan()
+        entry = next(entry for entry in plan["assets"] if node["id"] in entry["nodeIds"])
+        self.assertEqual((entry["action"], entry["guid"]), ("reuse", "d" * 32))
+        self.assertIn("REUSE_BY_CONFIG", {item["code"] for item in plan["issues"]})
+        next(item for item in layout["nodes"] if item["id"] == node["id"])["reuse"] = "Assets/Shared/Sprites/Missing.png"
+        (self.package / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
+        self.assertIn("REUSE_INVALID", {item["code"] for item in self.plan()["issues"] if item["severity"] == "error"})
+
     def test_photoshop_default_names_are_unclear(self):
         for name in ("图层 32", "图层 587 拷贝 2", "矩形 1 拷贝 7", "2", "Layer 3 copy", "组 3", "图层 589 (1)"):
             self.assertTrue(meaningless_name(name), name)
