@@ -20,7 +20,7 @@
 | sourceSha256 | 源文件内容摘要，用来判断原生渲染结果是否过期 |
 | origin / units / colorSpace | 固定 topLeft / px / sRGB |
 | drawOrder | 固定 backToFront |
-| renderBackend | psd-tools 或 photoshop，消费者无需分支 |
+| renderBackend | psd-tools、photoshop 或 hybrid（仅部分节点由 PS 重渲染），消费者无需分支 |
 | reviewRequired / issues | 是否存在未验收效果；消费者默认应要求先检查报告 |
 | nodes | 扁平节点列表，以 id、parentId 构成树 |
 
@@ -39,6 +39,8 @@
 `text` 包含 content/font/fontSize/color/alignment，可额外包含 runs、transform 等源元数据。字体用 PostScript 名称引用，由引擎映射实际字体资源；不能假定 Photoshop 字体与引擎字体完全相同。首版 Unity 消费基础单样式，其余信息供后续适配和人工校对。
 
 `merged=true` 表示整个源分组已作为一张图导出，子层只存在于 source-layers.json，不应再次生成渲染节点。
+
+`nativeReasons` 列出该切图需要 Photoshop 原生渲染的原因：effects/adjustment/blendMode/maskFeather/vectorFill。空列表表示切图只用到 PSD 已存储的像素，psd-tools 结果与 PS 一致，PS 任务会跳过它。没有此字段的旧包全部交给 PS。
 
 `smartExpanded=true` 表示智能对象转换成布局容器，内部节点随后生成。`sourceLayerPath` 是逐个嵌入文档的智能对象 ID 链加最终层 ID；普通分组不用额外加入链。`sourceTransform` 为 [scaleX,scaleY,translateX,translateY]，将该源文档的坐标映射到主画布。`sourceCanvas` 是源文档尺寸，`sourceClip` 是主画布中的有效裁切区域。`sourceClipLayerIds` 记录原生渲染基底时须一起保留的直接剪贴层。引擎组装已使用烘焙后的全局 rect，不应再次应用 sourceTransform。
 

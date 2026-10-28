@@ -27,10 +27,12 @@ def main(argv=None):
     commands.add_parser("gui", help="打开本地桌面界面")
     job = commands.add_parser("photoshop-job", help="生成 Photoshop 原生导出脚本")
     job.add_argument("output", type=Path, help="第一步已有导出包的目录")
+    job.add_argument("--all-nodes", action="store_true", help="全部切图交给 PS；默认只渲染 psd-tools 无法还原的效果节点")
     native = commands.add_parser("finalize-photoshop", help="合并 Photoshop 原生导出结果并重新检查效果")
     native.add_argument("output", type=Path)
     automatic = commands.add_parser("photoshop-render", help="自动调用已安装的 Photoshop，渲染并回填结果")
     automatic.add_argument("output", type=Path, help="原始切图包目录")
+    automatic.add_argument("--all-nodes", action="store_true", help="全部切图交给 PS；默认只渲染 psd-tools 无法还原的效果节点")
     inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
     inspect.add_argument("package", type=Path)
     inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
@@ -79,11 +81,11 @@ def main(argv=None):
             return 0
         if args.command == "photoshop-job":
             from .photoshop import prepare_job
-            print(prepare_job(args.output))
+            print(prepare_job(args.output, all_nodes=args.all_nodes))
             return 0
         if args.command == "photoshop-render":
             from .photoshop_automation import run_photoshop
-            result = run_photoshop(args.output, progress=lambda message: print(message, file=sys.stderr, flush=True))
+            result = run_photoshop(args.output, all_nodes=args.all_nodes, progress=lambda message: print(message, file=sys.stderr, flush=True))
             print(json.dumps(result, ensure_ascii=False))
             return 0
         if args.command == "finalize-photoshop":

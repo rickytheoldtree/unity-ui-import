@@ -76,7 +76,7 @@ class SmartObjectTests(unittest.TestCase):
                 self.assertEqual(report["imageNodeCount"], 5)
                 self.assertEqual(report["spriteCount"], 2)
                 self.assertEqual(report["comparison"]["differentPixelFraction"], 0)
-                script = prepare_job(root / "export")
+                script = prepare_job(root / "export", all_nodes=True)
                 plan = json.loads(script.read_text(encoding="utf-8").splitlines()[1][len("var plan = "):-1])
                 self.assertEqual(len(list((root / "export/native-render/inputs").glob("*.psb"))), 1)
                 self.assertEqual(len({n["sourceDocument"] for n in plan["nodes"] if n["id"].startswith("l_100__") or n["id"].startswith("l_200__")}), 1)

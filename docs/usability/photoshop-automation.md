@@ -28,3 +28,13 @@
 重新验证：测试前没有 Photoshop 进程，发布版 EXE 自动启动 PS，完成小样本 3 张切图、4 个节点的脚本渲染及回填；与参考图最大通道差为 0，reviewRequired=false。输出在 `output/ps_automation_trial/package`，执行记录为同级目录的 retry-stdout.txt、retry-stderr.txt。一键调用链路已在本机跑通；大文档效果和性能仍需单独验收。
 
 Python 24 项检查通过，包括新增的“同一 PSD 上一次完整原生结果不得用于新任务”。发布版 EXE 实际调用了 32 位接口，返回退出码 1 和原始 COM 错误，已有 layout.json 内容保持不变；`output/ps_automation_trial/validation.json` 明确记录 nativeRenderPassed=false、priorLayoutUnchanged=true。这验证了失败保护，不代表原生渲染成功。桌面辅助进程仍报 sandbox setup refresh 错误，未完成窗口点击验证。
+
+## 提速验证（七日签到，2026-10-28）
+
+源 PSD 133 MB，86 张切图，Photoshop CC 2018（64 位）。
+
+- 旧脚本：中途按 Esc 中止，7.7 分钟出 39 张，主文档切图约 30 秒/张。每张切图都逐个恢复全部图层的显示状态，耗时随图层数线性增长。
+- 新脚本，全部 86 张交给 PS：81 秒。与旧脚本已完成的 13 张同名切图逐像素一致。
+- 新脚本，默认只渲染需要 PS 的 57 张：55 秒。这 57 张与全量结果逐像素一致；跳过的 29 张与 PS 结果最大相差 1–3 个色阶（内嵌缩放图层最多 28，超过容差的像素约 0.1%）。重组图与参考图差异 5.06%，与全量 PS 相同（纯 psd-tools 为 19.4%）。
+- 首轮实测发现矢量蒙版羽化未被识别（34 个形状图层，psd-tools 渲染成硬边），已加入 `maskFeather` 判定。
+- 剩余 5% 差异集中在已由 PS 渲染的效果/调整层节点，是隔离渲染与整图合成的差别，与本次筛选无关，仍需人工检查。

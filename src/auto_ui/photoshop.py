@@ -17,7 +17,13 @@ from .resources import ResourceStore
 from .source_tree import SourceContext, map_render
 
 
-def prepare_job(output: str | Path, *, automatic: bool = False) -> Path:
+def native_nodes(layout: dict, all_nodes: bool = False) -> list[dict]:
+    """Image nodes Photoshop must render; packages without nativeReasons predate the check and render all."""
+    return [node for node in layout["nodes"] if node["asset"]
+            and (all_nodes or "nativeReasons" not in node or node["nativeReasons"])]
+
+
+def prepare_job(output: str | Path, *, automatic: bool = False, all_nodes: bool = False) -> Path:
     output = Path(output).resolve()
     layout = read_json(output / "layout.json")
     state = read_json(output / ".auto-ui-state.json")
@@ -26,7 +32,9 @@ def prepare_job(output: str | Path, *, automatic: bool = False) -> Path:
     source = Path(state["sourcePath"])
     if file_sha256(source) != layout["sourceSha256"]:
         raise ExportError("PSD 在上次导出后已改变，请先重新导出布局。")
-    image_nodes = [node for node in layout["nodes"] if node["asset"]]
+    image_nodes = native_nodes(layout, all_nodes)
+    if not image_nodes:
+        raise ExportError("当前切图没有图层效果、调整层、混合模式、蒙版羽化或矢量填充，psd-tools 结果已与 Photoshop 一致，无需 PS 渲染。如仍要全部重渲染，请使用 --all-nodes。")
     if any(n["id"].startswith("f_") or "__f_" in n["id"] for n in image_nodes):
         raise ExportError("Photoshop 原生入口需要所有导出图层具有唯一 PSD ID。")
     native = output / "native-render"
@@ -67,7 +75,8 @@ def prepare_job(output: str | Path, *, automatic: bool = False) -> Path:
     template = Path(__file__).with_name("photoshop_export.jsx").read_text(encoding="utf-8")
     script = output / "photoshop-export.jsx"
     script.write_text(template.replace("/*AUTO_UI_PLAN*/", "var plan = " + json.dumps(plan, ensure_ascii=True) + ";"), encoding="utf-8")
-    write_json(native / "job.json", {"jobId": plan["jobId"], "sourceSha256": plan["sourceSha256"]})
+    write_json(native / "job.json", {"jobId": plan["jobId"], "sourceSha256": plan["sourceSha256"],
+                                     "nodeIds": [node["id"] for node in nodes]})
     return script
 
 
@@ -79,14 +88,18 @@ def finalize_job(output: str | Path) -> dict:
     state = read_json(output / ".auto-ui-state.json")
     native = output / "native-render"
     result = read_json(native / "result.json")
+    image_ids = {node["id"] for node in layout["nodes"] if node["asset"]}
+    expected = image_ids
     if (native / "job.json").is_file():
         job = read_json(native / "job.json")
         if result.get("jobId") != job.get("jobId"):
             raise ExportError("原生结果属于上一次任务，本次 Photoshop 导出尚未完成。")
+        expected = set(job.get("nodeIds", image_ids))
+        if not expected <= image_ids:
+            raise ExportError("原生任务引用的节点已不在当前布局中，请重新生成任务。")
     if (result.get("documentId") != layout["documentId"] or result.get("sourceSha256") != layout["sourceSha256"]
             or file_sha256(Path(state["sourcePath"])) != layout["sourceSha256"]):
         raise ExportError("原生结果与当前源文件不匹配，请重新导出。")
-    expected = {node["id"] for node in layout["nodes"] if node["asset"]}
     entries = {entry["id"]: entry for entry in result["nodes"]}
     if set(entries) != expected or len(result["nodes"]) != len(expected):
         raise ExportError("Photoshop 导出的节点不完整。")
@@ -97,6 +110,14 @@ def finalize_job(output: str | Path) -> dict:
         assembled = Image.new("RGBA", (layout["width"], layout["height"]))
         for node in layout["nodes"]:
             if not node["asset"]:
+                continue
+            if node["id"] not in expected:
+                # psd-tools already matches Photoshop here; keep the existing sprite.
+                with Image.open(safe_file(output, node["asset"])) as image:
+                    image = image.convert("RGBA")
+                asset = resources.add(image, node["id"])
+                node["assetId"], node["asset"] = asset["id"], asset["file"]
+                assembled.alpha_composite(image, (node["rect"]["x"], node["rect"]["y"]))
                 continue
             entry = entries[node["id"]]
             rect = entry["rect"]
@@ -134,12 +155,12 @@ def finalize_job(output: str | Path) -> dict:
                 if fraction > 0.002:
                     issues.append({"code": "VISUAL_DIFFERENCE", "severity": "warning", "nodeId": "", "message": f"Photoshop 重组图仍有 {fraction:.2%} 像素超过容差；请检查分组和依赖。"})
         layout["issues"] = issues
-        layout["renderBackend"] = "photoshop"
+        layout["renderBackend"] = "photoshop" if expected == image_ids else "hybrid"
         layout["assets"] = resources.records()
         layout["reviewRequired"] = any(i["severity"] == "warning" for i in issues)
         report = {"reviewRequired": layout["reviewRequired"], "nodeCount": len(layout["nodes"]),
-                  "spriteCount": len(resources.assets), "imageNodeCount": len(expected),
-                  "reusedImageCount": len(expected) - len(resources.assets),
+                  "spriteCount": len(resources.assets), "imageNodeCount": len(image_ids),
+                  "nativeNodeCount": len(expected), "reusedImageCount": len(image_ids) - len(resources.assets),
                   "expandedSmartObjectCount": sum(bool(node.get("smartExpanded")) for node in layout["nodes"]),
                   "comparison": comparison, "issues": issues}
         write_json(staging / "layout.json", layout)

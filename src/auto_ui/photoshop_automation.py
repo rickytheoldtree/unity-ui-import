@@ -35,7 +35,7 @@ def detect_photoshop() -> dict:
     raise ExportError("未找到可用的 Photoshop 自动化接口，请确认桌面版 Photoshop 已正确安装。")
 
 
-def run_photoshop(output: str | Path, progress=None, timeout: int = 1800) -> dict:
+def run_photoshop(output: str | Path, progress=None, timeout: int = 1800, all_nodes: bool = False) -> dict:
     installation = detect_photoshop()
     import msvcrt
     from .photoshop import finalize_job, prepare_job
@@ -52,7 +52,7 @@ def run_photoshop(output: str | Path, progress=None, timeout: int = 1800) -> dic
             raise ExportError("另一项 Photoshop 自动导出仍在运行，请等待完成。") from exc
         try:
             notify("正在准备 Photoshop 原生任务…")
-            script = prepare_job(output, automatic=True)
+            script = prepare_job(output, automatic=True, all_nodes=all_nodes)
             status = script.parent / "native-render" / ("automation-" + uuid.uuid4().hex + ".json")
             notify(f"正在连接 Photoshop（{installation['bitness']} 位）；未运行时会自动启动，窗口可能显示。")
             args = [installation["host"], "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
