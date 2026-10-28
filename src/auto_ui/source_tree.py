@@ -120,7 +120,10 @@ class SourceTree:
                 settings = self.overrides.get(node_id, {})
                 if not isinstance(settings, dict):
                     raise ValueError(f"节点配置必须是对象：{node_id}")
-                if context.depth < self.smart_depth and not settings.get("merge") and settings.get("expand", True):
+                # Smart objects export whole by default (artists merge into one to mean "one image");
+                # smartDepth or a per-node expand=true opens them, up to the same 4-level limit.
+                wanted = settings.get("expand")
+                if not settings.get("merge") and (context.depth < self.smart_depth if wanted is None else wanted and context.depth < 4):
                     self._expand(node, visible)
             result.append(node)
         return result

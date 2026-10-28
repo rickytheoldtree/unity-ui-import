@@ -128,7 +128,10 @@ def _file_name(name: str) -> str:
 
 
 def make_plan(package: str | Path, project: str | Path, profile_path: str | Path, module: str,
-              page: str | None = None, cache_file: Path | None = None) -> dict:
+              page: str | None = None, cache_file: Path | None = None, prefab: bool = True,
+              prune: bool = False) -> dict:
+    """prefab=False imports sprites only, e.g. to reskin an existing panel; prune deletes files this page
+    imported before and no longer uses (only registered files, and only if unchanged since they were written)."""
     package, project = Path(package).resolve(), Path(project).resolve()
     profile_path = Path(profile_path).resolve()
     if not (project / "Assets").is_dir() or not (project / "ProjectSettings").is_dir():
@@ -167,7 +170,7 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     owned = {entry["path"]: entry for entry in manifest.get("assets", [])}
     if manifest.get("documentId") not in (None, layout["documentId"]):
         issue("error", "MANIFEST_OTHER_DOCUMENT", "该页面的登记表属于另一份导出包；请确认页面名，避免覆盖其他界面。", path=manifest_path)
-    if (project / prefab_path).exists() and manifest.get("prefab", {}).get("path") != prefab_path:
+    if prefab and (project / prefab_path).exists() and (manifest.get("prefab") or {}).get("path") != prefab_path:
         issue("error", "PREFAB_CONFLICT", "目标位置已有未登记的 Prefab，拒绝覆盖。", path=prefab_path)
 
     index = index_library(project, reuse_scopes + report_scopes, cache_file or _default_cache(project))
@@ -280,9 +283,19 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     if large:
         issue("warning", "SINGLE_IN_ATLAS", f"大图目标目录 {single_folder} 会被图集收集，整屏背景与大面板将进入图集；请在档案中为该模块指定不被收集的单图目录。",
               [node for entry in large for node in entry["nodeIds"]], single_folder)
-    for path, entry in owned.items():
-        if path not in used_owned and not any(asset["path"] == path for asset in assets):
-            issue("info", "ORPHAN", "上次导入生成的素材本次不再使用；工具不会删除，请确认后手动处理。", entry.get("nodeIds", []), path)
+    deletions = []
+    unused = [(path, entry) for path, entry in owned.items()
+              if path not in used_owned and not any(asset["path"] == path for asset in assets)]
+    previous_prefab = (manifest.get("prefab") or {}).get("path")
+    if previous_prefab and not prefab:
+        unused.append((previous_prefab, manifest["prefab"]))
+    for path, entry in unused:
+        if not (project / path).is_file():
+            continue
+        if prune:
+            deletions.append({"path": path, "guid": entry.get("guid", ""), "projectFileSha256": file_sha256(project / path)})
+        else:
+            issue("info", "ORPHAN", "上次导入生成的文件本次不再使用；用 --prune 生成删除计划，或确认后手动处理。", entry.get("nodeIds", []), path)
 
     order = {"error": 0, "warning": 1, "info": 2}
     issues.sort(key=lambda item: order[item["severity"]])
@@ -293,11 +306,11 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
             "documentId": layout["documentId"], "profile": profile_path.relative_to(project).as_posix(),
             "inputs": {"layoutSha256": file_sha256(layout_path), "profileSha256": file_sha256(profile_path),
                        "manifestSha256": file_sha256(manifest_file) if manifest_file.is_file() else None},
-            "prefab": prefab_path, "manifest": manifest_path,
+            "prefab": prefab_path if prefab else None, "manifest": manifest_path, "delete": deletions,
             "textureImport": profile.get("textureImport", {}),
             "postImport": profile.get("postImport", []), "validators": profile.get("validators", []),
             "summary": {action: actions.count(action) for action in ("create", "update", "reuse", "keep")}
-                       | {"rename": renames, "errors": sum(i["severity"] == "error" for i in issues),
+                       | {"rename": renames, "delete": len(deletions), "errors": sum(i["severity"] == "error" for i in issues),
                           "warnings": sum(i["severity"] == "warning" for i in issues)},
             "assets": assets, "issues": issues}
     return plan
@@ -324,13 +337,15 @@ def _plan_html(plan: dict, base: Path) -> str:
                          f"<td>{html.escape(i['message'])}</td><td>{html.escape(', '.join(i['nodeIds']))}</td>"
                          f"<td>{html.escape(i['path'])}</td></tr>" for i in plan["issues"])
     summary = plan["summary"]
+    deleted = ("<h2>删除</h2><table><tr><th>项目路径</th></tr>" + "".join(f"<tr><td>{html.escape(item['path'])}</td></tr>" for item in plan["delete"])
+               + "</table>") if plan["delete"] else ""
     return f"""<!doctype html><meta charset="utf-8"><title>导入计划 · {html.escape(plan['page'])}</title>
 <style>body{{font:14px system-ui,sans-serif;margin:24px;color:#222}}table{{border-collapse:collapse;width:100%;margin:12px 0 28px}}
 td,th{{border:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}}img{{max-width:96px;max-height:96px;background:#888}}
 .error td{{background:#fde8e8}}.warning td{{background:#fff6dc}}</style>
 <h1>导入计划 · {html.escape(plan['page'])}（{html.escape(plan['module'])}）</h1>
 <p>新建 {summary['create']}，更新 {summary['update']}，重命名 {summary['rename']}，复用已有 {summary['reuse']}，保持 {summary['keep']}；错误 {summary['errors']}，警告 {summary['warnings']}。
-Prefab：{html.escape(plan['prefab'])}。有错误时 Unity 拒绝执行；输入变化后需重新生成计划。</p>
+删除 {summary['delete']}。Prefab：{html.escape(plan['prefab'] or '不生成')}。有错误时 Unity 拒绝执行；输入变化后需重新生成计划。</p>
 <h2>问题</h2><table><tr><th>级别</th><th>代码</th><th>说明</th><th>节点</th><th>路径</th></tr>{issue_rows}</table>
-<h2>素材</h2><table><tr><th>图</th><th>动作</th><th>项目路径</th><th>尺寸</th><th>进图集</th><th>节点</th></tr>{''.join(rows)}</table>
+{deleted}<h2>素材</h2><table><tr><th>图</th><th>动作</th><th>项目路径</th><th>尺寸</th><th>进图集</th><th>节点</th></tr>{''.join(rows)}</table>
 """

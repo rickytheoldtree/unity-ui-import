@@ -66,7 +66,8 @@ def prepare_job(output: str | Path, *, automatic: bool = False, all_nodes: bool 
         nodes.append({"id": node["id"], "sourceLayerId": chain[-1] if chain else -1,
                       "sourceDocument": str(documents[document_chain][1]),
                       "sourceCanvas": node.get("sourceCanvas", [layout["width"], layout["height"]]),
-                      "sourceClipLayerIds": node.get("sourceClipLayerIds", [])})
+                      "sourceClipLayerIds": node.get("sourceClipLayerIds", []),
+                      "hideEffectsOf": node.get("hideEffectsOf", [])})
     nodes.sort(key=lambda node: node["sourceDocument"])
     plan = {"source": str(source), "destination": str(native), "documentId": layout["documentId"],
             "jobId": uuid.uuid4().hex, "quiet": automatic,

@@ -62,7 +62,7 @@ def launch():
     events: queue.Queue = queue.Queue()
     state = {"package": None, "running": False}
     psd, output, project, module, config = [tk.StringVar() for _ in range(5)]
-    smart_depth = tk.StringVar(value="1")
+    smart_depth = tk.StringVar(value="0")
     status = tk.StringVar(value="选择 PSD 开始切图，或打开已有导出包。")
     busy_controls: list = []
 
@@ -115,7 +115,7 @@ def launch():
     ttk.Label(depth_line, text="智能对象", width=10).pack(side="left")
     depth = ttk.Spinbox(depth_line, from_=0, to=4, textvariable=smart_depth, width=4)
     depth.pack(side="left")
-    ttk.Label(depth_line, text="展开层数，0 表示保留整图", style="Hint.TLabel").pack(side="left", padx=(8, 0))
+    ttk.Label(depth_line, text="展开层数；默认 0，智能对象整体导出", style="Hint.TLabel").pack(side="left", padx=(8, 0))
     busy_controls.append(depth)
     actions1 = ttk.Frame(step1)
     actions1.pack(fill="x", pady=(8, 0))

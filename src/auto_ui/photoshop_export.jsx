@@ -47,6 +47,26 @@
         descriptor.putList(charIDToTypeID("null"), list);
         executeAction(charIDToTypeID(visible ? "Shw " : "Hd  "), descriptor, DialogModes.NO);
     }
+    // Shows or hides all layer styles of the given groups, for children rendered without their group's style.
+    // Photoshop only toggles the styles of the target layer, so each group is selected first.
+    function setEffects(ids, visible) {
+        for (var i = 0; ids && i < ids.length; i++) {
+            var layer = new ActionReference();
+            layer.putIdentifier(charIDToTypeID("Lyr "), ids[i]);
+            var select = new ActionDescriptor();
+            select.putReference(charIDToTypeID("null"), layer);
+            select.putBoolean(charIDToTypeID("MkVs"), false);
+            executeAction(charIDToTypeID("slct"), select, DialogModes.NO);
+            var reference = new ActionReference();
+            reference.putClass(charIDToTypeID("Lefx"));
+            reference.putEnumerated(charIDToTypeID("Lyr "), charIDToTypeID("Ordn"), charIDToTypeID("Trgt"));
+            var list = new ActionList();
+            list.putReference(reference);
+            var descriptor = new ActionDescriptor();
+            descriptor.putList(charIDToTypeID("null"), list);
+            executeAction(charIDToTypeID(visible ? "Shw " : "Hd  "), descriptor, DialogModes.NO);
+        }
+    }
     function normalize(path) { return String(path).replace(/\\/g, "/").toLowerCase(); }
     try {
         app.displayDialogs = DialogModes.NO;
@@ -105,7 +125,10 @@
             setVisible(hide, false);
             setVisible(show, true);
             touched = desired;
-            raster = work.duplicate("AutoUI " + item.id, true);
+            setEffects(item.hideEffectsOf, false);
+            try { raster = work.duplicate("AutoUI " + item.id, true); }
+            finally { app.activeDocument = work; setEffects(item.hideEffectsOf, true); }
+            app.activeDocument = raster;
             if (raster.mode !== DocumentMode.RGB) raster.changeMode(ChangeMode.RGB);
             if (raster.bitsPerChannel !== BitsPerChannelType.EIGHT) raster.bitsPerChannel = BitsPerChannelType.EIGHT;
             var profile = "";

@@ -140,7 +140,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     unknown = set(config) - {"schemaVersion", "nodes", "smartDepth"}
     if unknown or config.get("schemaVersion", 1) != 1 or not isinstance(config.get("nodes", {}), dict):
         raise ExportError(f"配置格式不正确或包含未知字段：{sorted(unknown)}")
-    smart_depth = config.get("smartDepth", 1)
+    smart_depth = config.get("smartDepth", 0)
     if type(smart_depth) is not int or not 0 <= smart_depth <= 4:
         raise ExportError("smartDepth 必须是 0–4 的整数；0 表示保留智能对象整图。")
     state_path = output / ".auto-ui-state.json"
@@ -192,10 +192,13 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     if set(overrides) - known_ids:
         raise ExportError(f"配置引用不存在的图层：{sorted(set(overrides) - known_ids)}")
     for node_id, value in overrides.items():
-        if not isinstance(value, dict) or set(value) - {"kind", "merge", "ignore", "name", "text", "border", "anchor", "expand"}:
+        if not isinstance(value, dict) or set(value) - {"kind", "merge", "ignore", "name", "text", "border", "anchor", "expand", "effectsOn"}:
             raise ExportError(f"节点配置包含未知字段：{node_id}")
         if value.get("kind", "image") not in ("image", "group", "button", "text"):
             raise ExportError(f"不支持的控件类型：{node_id}")
+        if "effectsOn" in value and (value.get("merge") is not False or not isinstance(value["effectsOn"], list)
+                                     or any(not isinstance(item, str) or item not in known_ids for item in value["effectsOn"])):
+            raise ExportError(f"{node_id}.effectsOn 只能与 merge=false 一起使用，并列出该分组内的节点 ID。")
         for flag in ("merge", "ignore", "expand"):
             if flag in value and not isinstance(value[flag], bool):
                 raise ExportError(f"{node_id}.{flag} 必须是布尔值。")
@@ -212,7 +215,8 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
         render_cache = {}
         applied_settings = set()
 
-        def emit(item, parent_id, inherited_visible=True, force_merge=False):
+        # styles: (group layer ID, keeps style) for each split ancestor group whose own style Photoshop applies.
+        def emit(item, parent_id, inherited_visible=True, force_merge=False, styles=()):
             layer = item.layer
             is_document = layer is psd
             node_id = item.id
@@ -228,12 +232,21 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             group = is_document or layer.is_group() or item.expanded
             merge = force_merge or bool(settings.get("merge"))
             if group and not merge:
-                merge = not item.expanded and any(_needs_backdrop(child.layer) for child in item.children if child.layer.visible)
+                needed = not item.expanded and any(_needs_backdrop(child.layer) for child in item.children if child.layer.visible)
+                carries = False
                 if not is_document and not item.expanded:
-                    merge = merge or layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or _effectful(layer)
-                    merge = merge or layer.has_clip_layers()
+                    carries = (layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or _effectful(layer)
+                               or layer.has_clip_layers())
+                if settings.get("merge") is False and (needed or carries):
+                    # Explicitly split: Photoshop applies the group's own style to each isolated child, computed from
+                    # that child alone. effectsOn limits it to the children that carry the group's outline.
+                    issue("MERGE_DISABLED", "已按配置拆开分组；分组自身的效果、透明度和蒙版只在 Photoshop 渲染中作用到子层，剪贴层和跨层混合不会保留。", node_id)
+                    if carries:
+                        styles = styles + ((int(layer.layer_id), None if "effectsOn" not in settings else frozenset(settings["effectsOn"])),)
+                else:
+                    merge = needed or carries
                 if merge:
-                    issue("AUTO_MERGED", "为保留蒙版、透明度或混合依赖，整个分组合并为一张图；原始子层信息另存。", node_id, "info")
+                    issue("AUTO_MERGED", "为保留蒙版、透明度或混合依赖，整个分组合并为一张图；原始子层信息另存。可在切图配置中设 merge=false 拆开。", node_id, "info")
             if group and not merge:
                 if not is_document:
                     if settings.get("kind", "group") not in ("group", "button"):
@@ -242,7 +255,9 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                     nodes.append(node)
                     parent_id = node_id
                 for child in item.children:
-                    emit(child, parent_id, visible)
+                    # A child listed in effectsOn keeps the style for its whole subtree.
+                    inherited = tuple((group, None if keep is None or child.id in keep else keep) for group, keep in styles)
+                    emit(child, parent_id, visible, styles=inherited)
                 return
             notify(f"渲染 {len(nodes) + 1}: {'文档合并' if is_document else layer.name}")
             cache_key = (id(item.context.document), id(layer))
@@ -269,7 +284,10 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             node["rect"] = _rect(box)
             node["trimOffset"] = {"x": box[0] - node["layoutRect"]["x"], "y": box[1] - node["layoutRect"]["y"]}
             node["merged"] = bool(group)
-            node["nativeReasons"] = _native_reasons(layer, psd)
+            hidden = [group for group, keep in styles if keep is not None]
+            node["nativeReasons"] = sorted(set(_native_reasons(layer, psd)) | ({"groupEffects"} if len(hidden) < len(styles) else set()))
+            if hidden:
+                node["hideEffectsOf"] = hidden
             nodes.append(node)
             assembled.alpha_composite(cropped, (box[0], box[1]))
             if node["kind"] == "text":

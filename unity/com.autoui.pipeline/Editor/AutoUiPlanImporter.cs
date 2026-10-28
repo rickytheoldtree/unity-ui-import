@@ -79,10 +79,19 @@ namespace AutoUI.Editor
 
             var assets = plan["assets"].Cast<JObject>().ToArray();
             foreach (var asset in assets) VerifyUnchanged(asset, package);
+            var deletions = (plan["delete"] as JArray ?? new JArray()).Cast<JObject>().ToArray();
+            foreach (var deletion in deletions)
+            {
+                var path = deletion.Value<string>("path");
+                Require(File.Exists(path) && FileHash(path) == deletion.Value<string>("projectFileSha256"), "待删除的文件在生成计划后已变化：" + path);
+                var guid = deletion.Value<string>("guid");
+                Require(string.IsNullOrEmpty(guid) || AssetDatabase.AssetPathToGUID(path) == guid, "待删除文件的 GUID 与登记不一致：" + path);
+            }
 
             var settings = (JObject)plan["textureImport"] ?? new JObject();
+            // A sprites-only plan (reskinning an existing panel) has no prefab.
             var prefabPath = plan.Value<string>("prefab");
-            var variantFolder = Path.GetDirectoryName(prefabPath).Replace('\\', '/') + "/SpriteVariants";
+            var variantFolder = string.IsNullOrEmpty(prefabPath) ? null : Path.GetDirectoryName(prefabPath).Replace('\\', '/') + "/SpriteVariants";
             var sprites = new Dictionary<string, Sprite>();
             var registered = new List<JObject>();
             foreach (var asset in assets)
@@ -112,11 +121,13 @@ namespace AutoUI.Editor
                     registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path),
                         ["contentSha256"] = asset["contentSha256"], ["nodeIds"] = asset["nodeIds"] });
             }
-            var prefab = AutoUiImporter.SavePrefab(layout, prefabPath, sprites);
+            if (!string.IsNullOrEmpty(prefabPath)) AutoUiImporter.SavePrefab(layout, prefabPath, sprites);
+            foreach (var deletion in deletions)
+                Require(AssetDatabase.DeleteAsset(deletion.Value<string>("path")), "删除失败：" + deletion.Value<string>("path"));
             WriteManifest(plan, manifestPath, prefabPath, registered);
             AssetDatabase.SaveAssets();
 
-            var result = new JObject { ["planId"] = plan["planId"], ["prefab"] = prefabPath, ["ok"] = true };
+            var result = new JObject { ["planId"] = plan["planId"], ["prefab"] = prefabPath, ["deleted"] = deletions.Length, ["ok"] = true };
             var checks = new JArray();
             foreach (var method in plan["postImport"].Values<string>().Concat(plan["validators"].Values<string>()))
             {
@@ -201,6 +212,7 @@ namespace AutoUI.Editor
         {
             var expected = new Vector4(border[0], border[3], border[2], border[1]);
             if (expected == Vector4.zero || baseSprite.border == expected) return baseSprite;
+            Require(folder != null, "只导入素材的计划不能生成九宫格变体，请在页面配置中去掉该节点的 border 或生成视觉 Prefab。");
             // sprite.texture may already be a packed atlas page; the source PNG is the single-sprite texture.
             var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GetAssetPath(baseSprite));
             Require(texture != null, "无法加载九宫格变体的源纹理：" + AssetDatabase.GetAssetPath(baseSprite));
@@ -236,7 +248,7 @@ namespace AutoUI.Editor
                 ["page"] = plan["page"],
                 ["documentId"] = plan["documentId"],
                 ["planId"] = plan["planId"],
-                ["prefab"] = new JObject { ["path"] = prefabPath, ["guid"] = AssetDatabase.AssetPathToGUID(prefabPath) },
+                ["prefab"] = string.IsNullOrEmpty(prefabPath) ? null : new JObject { ["path"] = prefabPath, ["guid"] = AssetDatabase.AssetPathToGUID(prefabPath) },
                 ["assets"] = new JArray(registered.Concat(unused))
             };
             AutoUiImporter.EnsureFolder(Path.GetDirectoryName(manifestPath).Replace('\\', '/'));
