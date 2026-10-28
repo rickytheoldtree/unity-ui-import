@@ -24,6 +24,10 @@
 
 v0.3 以“七日签到”作为第一轮试用，分别验证原包直接导入和语义整理后的导入，再把重复操作与错误反馈到桌面窗口及 Unity 导入器。记录包含复现方式、实际影响、解决方案、验证证据和未完成项，见 [试用记录](usability/checkin-trial.md)。后续页面复用同一记录方式，不能把专用签到配置当作通用的自动识别规则。
 
+## AI skill
+
+切图之后交给 Claude Code 的 `auto-ui-import` skill：源文件在 `skills/auto-ui-import/`，安装到用户目录后在任何 Unity 项目里可用。位置、行为边界和更新方法见 README 的“AI skill：auto-ui-import”一节。
+
 ## 项目适配（设计中）
 
 导入结果要满足各个 Unity 项目自己的规范，但工具本身不写任何项目的规范。方案为通用层、页面配置、项目档案和 Unity 扩展点四部分，先出导入计划再写入，见 [项目适配设计（草案）](ADAPTER_DESIGN.md)。

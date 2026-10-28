@@ -8,7 +8,7 @@
 2. **检查还原**：看窗口里的差异和渲染情况，点「查看效果报告」确认。
 3. **交给 AI**：选择 Unity 项目，点「复制给 AI 的指令」，在该项目目录打开 Claude Code 粘贴。AI 按 `auto-ui-import` skill 完成页面整理、按项目规范导入、接入面板和验证，需要你决定的事项会停下来问。
 
-首次使用前运行一次发布目录里的 `install-skill.ps1`，把 skill 安装到当前用户（记录 EXE 和 Unity 包的位置）。项目第一次接入时，AI 会起草项目档案并请你确认。
+首次使用前运行一次发布目录里的 `install-skill.ps1`，把 skill 安装到当前用户（记录 EXE 和 Unity 包的位置）。项目第一次接入时，AI 会起草项目档案并请你确认。skill 的位置、内容和修改方法见下文 [AI skill：auto-ui-import](#ai-skillauto-ui-import)。
 
 ## v0.3：用真实界面试用，反馈到工具
 
@@ -166,6 +166,43 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
 
 flappy_drop 隔离副本的实测记录见 [flappy_drop 导入试用](docs/usability/flappy-drop-import.md)。
 
+## AI skill：auto-ui-import
+
+切图之后的整理、导入、接入和验证由 AI 按这个 skill 完成。它是 Claude Code 的用户级 skill：安装一次后，在任何 Unity 项目目录打开 Claude Code，粘贴窗口第 3 步复制的指令（以 `/auto-ui-import` 开头）即可触发。
+
+### 文件在哪里
+
+| 位置 | 内容 | 是否在仓库 |
+| --- | --- | --- |
+| `skills/auto-ui-import/SKILL.md` | 主流程：准备 → 读懂界面 → 页面配置 → 导入计划 → Unity 执行 → 接入（含“换皮已有界面”“拆开被合并的分组”）→ 验证汇报 | 是，源文件 |
+| `skills/auto-ui-import/reference/recipe.md` | 页面配置 `ui.recipe.json` 格式 | 是 |
+| `skills/auto-ui-import/reference/profile.md` | 首次接入项目时怎么起草项目档案 `autoui.profile.json` | 是 |
+| `tools/install_skill.ps1` | 安装脚本；打包时复制为发布目录的 `install-skill.ps1` | 是 |
+| `dist/<版本>/AutoUI/skills/auto-ui-import/` | 打包时复制的副本 | 否（dist 不提交） |
+| `%USERPROFILE%\.claude\skills\auto-ui-import\` | 实际生效的安装位置，多一个 `tool.json` | 否 |
+
+`tool.json` 由安装脚本生成，记录本机 `AutoUI.exe` 和 Unity 包目录的绝对路径及版本，skill 靠它找到工具。它因机器而异，仓库里已忽略（`skills/*/tool.json`）。
+
+### skill 会做什么、在哪里停下来问
+
+AI 自己完成：读导出包和参考图、写页面配置并起名、生成并逐项处理导入计划（命名、近似素材复用、整屏纯色遮罩等）、在 Unity 执行导入并运行项目校验、按项目写法接入面板、渲染预览与设计稿对比、汇报。
+
+以下情况会先问你：首次在项目里加入 Auto UI 包和档案；拿不准的近似素材；改动项目公共代码或配置（图集定义、资源路径映射、Shared 资源）；替换已有、正在使用的界面；删除项目已有资产；提交。
+
+项目自己的规范不写进 skill，写在各项目的档案里（`integration` 部分给 AI 读接业务的写法）。skill 保持通用。
+
+### 安装与更新
+
+- 使用发布版：运行发布目录里的 `install-skill.ps1`，会安装同目录的 skill，并指向同目录的 `AutoUI.exe`。
+- 修改 skill 后：改仓库里的源文件，然后用仓库脚本重新安装，不必重新打包：
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.5.0/AutoUI/AutoUI.exe
+  ```
+
+- 工具或 Unity 包有改动时要升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.autoui.pipeline/package.json`）。项目里嵌入的 Unity 包是一份拷贝，skill 通过比较版本号提醒替换；版本号不变，项目里的旧包不会被发现。
+- 安装脚本必须保存为带 BOM 的 UTF-8：Windows PowerShell 5.1 会把不带 BOM 的中文脚本按本地编码读取而解析失败。
+
 ## 第二步：Unity 组装
 
 支持 Unity 2022.3、uGUI 和 TextMeshPro。已参考 flappy_drop、dragonrescue_3d；不依赖它们的 RicKit、YooAsset、Addressables，不自动绑定业务事件。
@@ -207,7 +244,10 @@ $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
 powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.5.0
+powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.5.0/AutoUI/AutoUI.exe
 ```
+
+最后一行把仓库里的 skill 安装到当前用户，见 [AI skill：auto-ui-import](#ai-skillauto-ui-import)。
 
 打包采用目录分发，避免科学计算依赖每次启动解压。构建依赖固定在 requirements-build.txt，当前完整环境记录在 requirements-lock.txt。原始 PSD、测试生成物、EXE、Unity 验证工程均不提交 Git。没有配置远程仓库或上传源文件。
 
