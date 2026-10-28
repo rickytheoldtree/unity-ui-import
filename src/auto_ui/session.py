@@ -10,7 +10,14 @@ def session_path() -> Path:
 def load_session(path: Path | None = None) -> dict:
     try:
         data = json.loads((path or session_path()).read_text(encoding="utf-8"))
-        return {key: value for key, value in data.items() if key in ("package", "psd", "output", "project", "module", "recipe") and isinstance(value, str)} if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        result = {key: value for key, value in data.items() if key in ("package", "psd", "output", "project", "module", "recipe") and isinstance(value, str)}
+        # Export config chosen for each output folder, so re-exporting a page reuses it.
+        configs = data.get("configs")
+        if isinstance(configs, dict):
+            result["configs"] = {key: value for key, value in configs.items() if isinstance(key, str) and isinstance(value, str)}
+        return result
     except (OSError, ValueError):
         return {}
 
