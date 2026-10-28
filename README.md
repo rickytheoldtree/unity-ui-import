@@ -230,11 +230,11 @@ Unity 端的工具是一个**只含编辑器代码**的包，从 OpenUPM 安装�
 
 ### 发布
 
-源码在本仓库维护；公开仓库 `rickytheoldtree/com.rickit.autoui` 按 RicKit 包的惯例，包放在 `Assets/RicKit/AutoUI/`。发布步骤：
+源码在本仓库维护；公开仓库 [rickytheoldtree/com.rickit.autoui](https://github.com/rickytheoldtree/com.rickit.autoui) 按 RicKit 包的惯例，包放在 `Assets/RicKit/AutoUI/`。OpenUPM 会自己在这个子目录里找到 `package.json`，并把每个 semver tag 发布成一个版本，不需要单独的发布分支。发布步骤：
 
 1. 升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.rickit.autoui/package.json` 三处一致），写 CHANGELOG。
 2. 运行 `tools/sync_unity_package.ps1 -Repo <公开仓库路径>`，把包同步到公开仓库的 `Assets/RicKit/AutoUI/`。
-3. 在公开仓库提交，提交信息以 `v<版本>` 开头，推送到 `main`。GitHub Action 把包目录拆到 `upm` 分支并打 tag，OpenUPM 据此发布。
+3. 在公开仓库提交并推送 `main`，再打与版本号相同的 tag 并推送（例如 `git tag 0.6.0` 后 `git push origin 0.6.0`）。工作流 `Check release tag` 会核对 tag 和 `package.json`，不一致时失败。
 
 ## 验证记录
 

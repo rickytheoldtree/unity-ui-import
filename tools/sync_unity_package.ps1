@@ -13,4 +13,4 @@ robocopy $source $destination /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "同步失败（robocopy $LASTEXITCODE）" }
 $version = (Get-Content -LiteralPath (Join-Path $source 'package.json') -Raw | ConvertFrom-Json).version
 Write-Output "已同步 com.rickit.autoui $version → $destination"
-Write-Output "在公开仓库提交时，提交信息以 v$version 开头，推送到 main 后由 GitHub Action 发布。"
+Write-Output "在公开仓库提交并推送 main 后，打 tag $version 并推送，OpenUPM 据此发布。"
