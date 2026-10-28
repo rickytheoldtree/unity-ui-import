@@ -94,7 +94,7 @@ AutoUI.exe finalize-photoshop 'D:\art\page_export'
 支持 Unity 2022.3、uGUI 和 TextMeshPro。已参考 flappy_drop、dragonrescue_3d；不依赖它们的 RicKit、YooAsset、Addressables，不自动绑定业务事件。
 
 1. Unity → Window → Package Manager → `+` → Add package from disk。
-2. 选择本仓库 `unity/com.autoui.pipeline/package.json`。
+2. 选择本仓库或分发文件夹内的 `unity/com.autoui.pipeline/package.json`。
 3. 打开 Tools → Auto UI → 第二步：组装 UI。
 4. 选择导出包中的 `layout.json`；若需要动态文字，选择项目 TMP 字体。
 5. 查看效果报告。有待检查项时，需要在窗口明确确认后才能导入。
