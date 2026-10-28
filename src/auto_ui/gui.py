@@ -38,6 +38,19 @@ def readme_path() -> Path:
     return Path(sys.executable).parent / "README.md" if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "README.md"
 
 
+def photoshop_available() -> bool:
+    try:
+        from .photoshop_automation import detect_photoshop
+        detect_photoshop()
+        return True
+    except Exception:
+        return False
+
+
+def config_key(output: str) -> str:
+    return os.path.normcase(os.path.abspath(output)) if output else ""
+
+
 def ai_instruction(package: str, project: str, module: str) -> str:
     lines = [f"/{SKILL}", f"导出包：{package}"]
     if project:
@@ -49,8 +62,8 @@ def ai_instruction(package: str, project: str, module: str) -> str:
 def launch():
     root = tk.Tk()
     root.title(f"Auto UI {__version__}")
-    root.geometry("780x700")
-    root.minsize(720, 640)
+    root.geometry("780x780")
+    root.minsize(720, 720)
     root.option_add("*Font", (FONT, 10))
     style = ttk.Style(root)
     style.configure("Step.TLabelframe.Label", font=(FONT, 11, "bold"))
@@ -65,12 +78,18 @@ def launch():
     smart_depth = tk.StringVar(value="0")
     status = tk.StringVar(value="选择 PSD 开始切图，或打开已有导出包。")
     busy_controls: list = []
+    has_photoshop = photoshop_available()
+    use_photoshop = tk.BooleanVar(value=has_photoshop)
+    configs: dict = {}
 
     def remember():
         package = state["package"]
+        if output.get():
+            configs[config_key(output.get())] = config.get().strip()
         try:
             save_session({"package": str(package["directory"]) if package else "", "psd": psd.get(),
-                          "output": output.get(), "project": project.get(), "module": module.get()})
+                          "output": output.get(), "project": project.get(), "module": module.get(),
+                          "configs": {key: value for key, value in configs.items() if value}})
         except OSError:
             pass
 
@@ -128,11 +147,29 @@ def launch():
 
     export_button = ttk.Button(actions1, text="开始切图", style="Primary.TButton", command=lambda: export())
     export_button.pack(side="left")
+    photoshop_toggle = ttk.Checkbutton(actions1, text="用 Photoshop 渲染效果" if has_photoshop else "未检测到 Photoshop",
+                                       variable=use_photoshop)
+    photoshop_toggle.pack(side="left", padx=(12, 0))
     advanced_toggle = ttk.Checkbutton(actions1, text="高级选项", variable=show_advanced, command=toggle_advanced)
     advanced_toggle.pack(side="left", padx=(12, 0))
     open_button = ttk.Button(actions1, text="打开已有导出包…", command=lambda: browse_package())
     open_button.pack(side="right")
-    busy_controls.extend((export_button, advanced_toggle, open_button))
+    busy_controls.extend((export_button, advanced_toggle, open_button) + ((photoshop_toggle,) if has_photoshop else ()))
+    if not has_photoshop:
+        photoshop_toggle.configure(state="disabled")
+    ttk.Label(step1, text="勾选后，切图完成会自动用本机 Photoshop 只渲染含阴影、描边等效果的切图（约 1 分钟，Photoshop 窗口可能出现）。"
+              if has_photoshop else "含阴影、描边等效果的切图将由 psd-tools 近似渲染，可能还原不准。",
+              style="Hint.TLabel", wraplength=700).pack(anchor="w", pady=(6, 0))
+
+    def config_for_output(*_):
+        # Re-exporting a page into the same folder reuses the export config chosen for it last time.
+        saved = configs.get(config_key(output.get()), "")
+        if saved and not config.get():
+            config.set(saved)
+            show_advanced.set(True)
+            toggle_advanced()
+
+    output.trace_add("write", config_for_output)
 
     # 2 · 检查还原
     step2 = ttk.LabelFrame(frame, text=" 2  检查还原效果 ", style="Step.TLabelframe", padding=(14, 8))
@@ -149,13 +186,9 @@ def launch():
     report_button.pack(side="left")
     folder_button = ttk.Button(actions2, text="打开文件夹", command=lambda: os.startfile(str(state["package"]["directory"])))
     folder_button.pack(side="left", padx=(8, 0))
-    photoshop_line = ttk.Frame(step2)
-    photoshop_line.pack(fill="x", pady=(8, 0))
-    photoshop_button = ttk.Button(photoshop_line, text="用 Photoshop 渲染", command=lambda: render_photoshop())
-    photoshop_button.pack(side="left")
-    photoshop_hint = ttk.Label(photoshop_line, text="", style="Hint.TLabel", wraplength=560)
-    photoshop_hint.pack(side="left", padx=(10, 0))
-    package_controls = [report_button, folder_button, photoshop_button]
+    photoshop_hint = ttk.Label(step2, text="", style="Hint.TLabel", wraplength=700)
+    photoshop_hint.pack(anchor="w", pady=(8, 0))
+    package_controls = [report_button, folder_button]
 
     # 3 · 交给 AI
     step3 = ttk.LabelFrame(frame, text=" 3  交给 AI 导入项目 ", style="Step.TLabelframe", padding=(14, 8))
@@ -224,16 +257,14 @@ def launch():
         else:
             fidelity.configure(text=f"还原检查通过（差异 {info['difference']:.2%}）。", style="Good.TLabel")
         if info["backend"] in ("photoshop", "hybrid"):
-            photoshop_hint.configure(text="已用 Photoshop 渲染。稿件或效果有修改时，重新切图后再渲染。")
+            photoshop_hint.configure(text=f"{info['native']} 张含效果的切图已用 Photoshop 渲染。", style="Hint.TLabel")
+        elif not info["native"]:
+            photoshop_hint.configure(text="没有需要 Photoshop 的效果，切图已与 Photoshop 一致。", style="Hint.TLabel")
         elif info["composed"] or not info["hasSource"]:
-            photoshop_hint.configure(text="Photoshop 渲染需要从原始导出包开始，请打开切图时生成的目录。" if info["composed"]
-                                     else "这个包没有记录源 PSD，不能用 Photoshop 渲染。")
-            photoshop_button.configure(state="disabled")
-        elif info["native"]:
-            photoshop_hint.configure(text=f"{info['native']} 张含阴影、描边、调整层等效果，psd-tools 可能还原不准。用本机 Photoshop 重新渲染这些切图。")
+            photoshop_hint.configure(text=f"{info['native']} 张含效果的切图未用 Photoshop 渲染，可能还原不准；需要从原始导出包重新切图。", style="Warn.TLabel")
         else:
-            photoshop_hint.configure(text="没有需要 Photoshop 的效果，当前结果已与 Photoshop 一致。")
-            photoshop_button.configure(state="disabled")
+            photoshop_hint.configure(text=f"{info['native']} 张含阴影、描边等效果的切图未用 Photoshop 渲染，可能还原不准。"
+                                          "可勾选「用 Photoshop 渲染效果」重新切图，或在「工具」菜单单独渲染。", style="Warn.TLabel")
 
     def use_package(path):
         state["package"] = open_package(path)
@@ -278,11 +309,25 @@ def launch():
             return
         remember()
 
+        render = has_photoshop and use_photoshop.get()
+
         def work():
             options = read_json(Path(values[2])) if values[2] else {}
             options.setdefault("smartDepth", int(values[3]))
             result = export_psd(values[0], values[1], options, lambda value: events.put(("progress", value)))
-            events.put(("done", (result["output"], "切图完成。请查看还原效果，需要时用 Photoshop 渲染。")))
+            message = "切图完成。"
+            from .photoshop import native_nodes
+            needed = len(native_nodes(read_json(Path(result["output"]) / "layout.json")))
+            if render and needed:
+                try:
+                    from .photoshop_automation import run_photoshop
+                    rendered = run_photoshop(result["output"], progress=lambda value: events.put(("progress", value)))
+                    message = f"切图完成，{rendered.get('nativeNodeCount', needed)} 张含效果的切图已用 Photoshop 渲染。"
+                except Exception as exc:
+                    # The psd-tools export stays valid; only the effect sprites are approximations.
+                    events.put(("warning", "切图已完成，但 Photoshop 渲染未完成，含效果的切图仍是 psd-tools 的近似结果：\n" + str(exc)))
+                    message = "切图完成，但 Photoshop 渲染未完成。"
+            events.put(("done", (result["output"], message)))
         start(work, "正在读取 PSD…")
 
     def render_photoshop():
@@ -317,6 +362,9 @@ def launch():
 
     menu = tk.Menu(root)
     tools = tk.Menu(menu, tearoff=False)
+    tools.add_command(label="用 Photoshop 渲染当前包", command=lambda: render_photoshop() if state["package"] and has_photoshop else
+                      messagebox.showinfo("无法渲染", "需要先打开原始导出包，且本机已安装 Photoshop。"))
+    tools.add_separator()
     tools.add_command(label="手动生成 Photoshop 脚本…", command=lambda: manual_photoshop(False))
     tools.add_command(label="合并手动 Photoshop 结果", command=lambda: manual_photoshop(True))
     tools.add_separator()
@@ -327,6 +375,9 @@ def launch():
     def pump():
         while not events.empty():
             event, value = events.get_nowait()
+            if event == "warning":
+                messagebox.showwarning("Photoshop 渲染未完成", value)
+                continue
             if event == "progress":
                 status.set(value)
                 log.configure(state="normal")
@@ -359,6 +410,7 @@ def launch():
 
     root.protocol("WM_DELETE_WINDOW", close)
     saved = load_session()
+    configs.update(saved.get("configs", {}))
     for variable, key in ((psd, "psd"), (output, "output"), (project, "project"), (module, "module")):
         variable.set(saved.get(key, ""))
     if saved.get("package"):
