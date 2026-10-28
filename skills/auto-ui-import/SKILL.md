@@ -34,9 +34,9 @@ Unity 项目：<目录，可省略，默认当前工作目录>
 1. 找到工具。读本 skill 目录下的 `tool.json`，取得 `exe`（AutoUI.exe）和 `unityPackage`（Unity 包目录）。环境变量 `AUTO_UI_EXE` 优先。运行 `"<exe>" --version` 确认可用；下文用 `AutoUI.exe` 代指它。
 2. 确认导出包：`AutoUI.exe inspect <导出包> --nodes`。报错就停下来告诉用户。
 3. 确认 Unity 项目根目录（包含 `Assets`、`ProjectSettings`）。读 `ProjectSettings/ProjectVersion.txt` 得到 Unity 版本，编辑器一般在 `C:\Program Files\Unity\Hub\Editor\<版本>\Editor\Unity.exe`。
-4. 找档案：在 `Assets` 下搜索 `autoui.profile.json`；检查 `Packages/manifest.json` 是否有 `com.autoui.pipeline`。
-   - **两者都在**：继续。
-   - **缺任何一个**：这是首次接入。按 [reference/profile.md](reference/profile.md) 阅读项目的资源规范、图集与压缩工具、UI 框架，起草档案；把档案草稿和要加的 manifest 条目给用户看，确认后再写入项目。
+4. 找档案：在 `Assets` 下搜索 `autoui.profile.json`。找 Unity 包：优先看嵌入包 `Packages/com.autoui.pipeline/package.json`，其次看 `Packages/manifest.json` 里的 `com.autoui.pipeline` 条目。
+   - **两者都在**：比较项目里包的版本和 `tool.json` 的 `version`。项目里的更旧时，告诉用户并提议用 `unityPackage` 目录整体替换嵌入包（保留 `.meta`），确认后再替换。然后继续。
+   - **缺任何一个**：这是首次接入。按 [reference/profile.md](reference/profile.md) 阅读项目的资源规范、图集与压缩工具、UI 框架，起草档案。Unity 包用嵌入方式：把 `unityPackage` 目录复制到 `Packages/com.autoui.pipeline`，随项目提交，团队成员不依赖本机路径（生成的 Prefab 挂有包里的组件，缺包会丢脚本）。把档案草稿和嵌入包的做法给用户看，确认后再写入项目。
 
 ## 1. 读懂界面
 
