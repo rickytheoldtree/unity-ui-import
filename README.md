@@ -8,6 +8,8 @@
 
 本轮问题、修复与尚未验收项见 [签到试用记录](docs/usability/checkin-trial.md)。这是一份可继续接业务的视觉 Prefab；签到奖励逻辑、可复用 DayItem 和动态文字尚未完成。原始切图仍有视觉差异，不能据此认定原稿还原已验收。
 
+接入各个 Unity 项目自身规范（素材落位、复用已有资源、预制体、本地化）的方案见 [项目适配设计（草案）](docs/ADAPTER_DESIGN.md)。
+
 v0.3.1 新增 Windows「一键 PS 渲染并合并」：通过本机 COM 接口自动启动/连接 PS、执行脚本和回填。自动选择 32/64 位接口，无需安装额外 Python 包。安装修复后，Photoshop CC 2018（64 位）已实际自动启动并完成小样本原生渲染及回填，像素对比完全一致；大文档效果和耗时仍需单独验收。详见 [PS 自动调用记录](docs/usability/photoshop-automation.md)。
 
 ## 智能对象与重复素材
@@ -127,6 +129,28 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
 ```
 
 配置可以排除参考背景子树、单独保留遮罩层，并把分组标记为按钮、命名和按可见子图片收紧边界。组装包有独立稳定的文档身份，重复执行同一配置会更新同一份 Prefab。原稿的待检查标记继续保留；有意排除背景后，不再把新画面与含背景的原稿直接计算像素误差。协议详见 [组装配置](docs/FORMAT.md#组装配置-uirecipejson)。
+
+## 按项目规范导入（项目档案）
+
+每个 Unity 项目在自己的 `Assets` 里放一份 `autoui.profile.json`，写明素材放哪、怎么命名、哪些目录的已有素材可以直接复用、生成的 Prefab 放哪，以及导入后要运行的项目工具和校验。示例见 `examples/flappy_drop.profile.json`，设计见 [项目适配设计](docs/ADAPTER_DESIGN.md)。
+
+1. 生成导入计划。只读取项目文件，不打开 Unity，也不修改项目：
+
+   ```powershell
+   AutoUI.exe plan 'D:\art\page_ui' --project 'D:\repo\game' --profile 'D:\repo\game\Assets\Game\Editor\AutoUI\autoui.profile.json' --module CheckIn
+   ```
+
+   打开包目录里的 `import-plan.html`，查看新建、复用、重命名的素材和问题。像素完全一致的已有素材直接引用原资源；近似的只报告。名称无意义的图层先用临时文件名，在页面配置中起名后，下次导入会重命名并保留 GUID。
+
+2. 在 Unity 中执行计划：调用 `AutoUI.Editor.AutoUiPlanImporter.Apply(计划路径)`，或用命令行：
+
+   ```powershell
+   Unity.exe -batchmode -projectPath 'D:\repo\game' -executeMethod AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan 'D:\art\page_ui\import-plan.json'
+   ```
+
+   导出包仍有待检查效果时，需加 `-autoUiAcceptReview` 表示已检查。执行前逐项核对计划依据的导出包、档案、登记表和项目素材，任何一项变化都拒绝执行。只修改登记过的文件。结果和项目校验写到 `import-plan.result.json`。
+
+flappy_drop 隔离副本的实测记录见 [flappy_drop 导入试用](docs/usability/flappy-drop-import.md)。
 
 ## 第二步：Unity 组装
 

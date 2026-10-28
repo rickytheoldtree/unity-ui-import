@@ -33,6 +33,13 @@ def main(argv=None):
     automatic = commands.add_parser("photoshop-render", help="自动调用已安装的 Photoshop，渲染并回填结果")
     automatic.add_argument("output", type=Path, help="原始切图包目录")
     automatic.add_argument("--all-nodes", action="store_true", help="全部切图交给 PS；默认只渲染 psd-tools 无法还原的效果节点")
+    plan = commands.add_parser("plan", help="按 Unity 项目档案生成导入计划，不修改项目")
+    plan.add_argument("package", type=Path, help="导出包或组装包目录")
+    plan.add_argument("--project", required=True, type=Path, help="Unity 项目根目录")
+    plan.add_argument("--profile", required=True, type=Path, help="项目内的 autoui.profile.json")
+    plan.add_argument("--module", required=True, help="目标模块，例如 CheckIn")
+    plan.add_argument("--page", help="页面名，默认取布局名")
+    plan.add_argument("--out", type=Path, help="计划文件路径，默认写到包目录 import-plan.json")
     inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
     inspect.add_argument("package", type=Path)
     inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
@@ -79,6 +86,12 @@ def main(argv=None):
                                      progress=lambda message: print(message, file=sys.stderr, flush=True))
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if args.command == "plan":
+            from .project_plan import make_plan, write_plan
+            result = make_plan(args.package, args.project, args.profile, args.module, args.page)
+            path = write_plan(result, args.out)
+            print(json.dumps({"plan": str(path), **result["summary"]}, ensure_ascii=False))
+            return 1 if result["summary"]["errors"] else 0
         if args.command == "photoshop-job":
             from .photoshop import prepare_job
             print(prepare_job(args.output, all_nodes=args.all_nodes))

@@ -35,14 +35,22 @@ namespace AutoUI.Editor
                 throw new InvalidOperationException("输出目录必须位于项目的 Assets 内。");
             var folder = outputRoot + "/" + layout.documentId;
             var prefabPath = folder + "/Visual.prefab";
+            EnsureFolder(folder);
+            var sprites = ImportSprites(layout, sourceRoot, outputRoot + "/SharedSprites");
+            return SavePrefab(layout, prefabPath, sprites, fallbackFont, fonts);
+        }
+
+        // Builds or updates the visual prefab; existing nodes keep their objects so references survive re-import.
+        internal static GameObject SavePrefab(LayoutDocument layout, string prefabPath, IDictionary<string, Sprite> sprites,
+            TMP_FontAsset fallbackFont = null, IDictionary<string, TMP_FontAsset> fonts = null)
+        {
             var existing = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (File.Exists(prefabPath) && existing == null)
                 throw new InvalidOperationException("输出位置存在非 Prefab 文件。");
             if (existing != null && (existing.GetComponent<AutoUiView>() == null ||
                                      existing.GetComponent<AutoUiView>().DocumentId != layout.documentId))
                 throw new InvalidOperationException("拒绝覆盖不属于此导出包的 Prefab。");
-            EnsureFolder(folder);
-            var sprites = ImportSprites(layout, sourceRoot, outputRoot + "/SharedSprites");
+            EnsureFolder(Path.GetDirectoryName(prefabPath).Replace('\\', '/'));
             var root = existing != null ? PrefabUtility.LoadPrefabContents(prefabPath) :
                 new GameObject("Visual_" + layout.documentId, typeof(RectTransform), typeof(AutoUiView));
             try
@@ -131,7 +139,7 @@ namespace AutoUI.Editor
                 -top - rect.height / 2 + (1 - point.y) * parent.height);
         }
 
-        private static void ApplyComponents(GameObject go, LayoutNode node, Dictionary<string, Sprite> sprites,
+        private static void ApplyComponents(GameObject go, LayoutNode node, IDictionary<string, Sprite> sprites,
             TMP_FontAsset fallback, IDictionary<string, TMP_FontAsset> fonts)
         {
             var textNode = node.kind == "text";
@@ -170,7 +178,7 @@ namespace AutoUI.Editor
             return name != null && fonts != null && fonts.TryGetValue(name, out var font) && font != null ? font : fallback;
         }
 
-        private static void Validate(LayoutDocument layout, string sourceRoot, bool acceptReview,
+        internal static void Validate(LayoutDocument layout, string sourceRoot, bool acceptReview,
             TMP_FontAsset fallback, IDictionary<string, TMP_FontAsset> fonts)
         {
             if (layout == null || layout.schemaVersion != 1 || layout.origin != "topLeft" || layout.units != "px" ||
@@ -228,7 +236,7 @@ namespace AutoUI.Editor
         private static uint ReadBigEndian(byte[] bytes, int index) =>
             ((uint)bytes[index] << 24) | ((uint)bytes[index + 1] << 16) | ((uint)bytes[index + 2] << 8) | bytes[index + 3];
 
-        private static string ResolveAsset(string root, string relative)
+        internal static string ResolveAsset(string root, string relative)
         {
             if (!relative.StartsWith("sprites/", StringComparison.Ordinal) || relative.Contains("\\") ||
                 relative.Contains(":") || relative.Split('/').Any(p => p == ".." || p == ".") ||
@@ -308,13 +316,13 @@ namespace AutoUI.Editor
             return result;
         }
 
-        private static string Hash(byte[] bytes)
+        internal static string Hash(byte[] bytes)
         {
             using (var algorithm = SHA256.Create())
                 return BitConverter.ToString(algorithm.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
-        private static void EnsureFolder(string path)
+        internal static void EnsureFolder(string path)
         {
             if (AssetDatabase.IsValidFolder(path)) return;
             var parent = Path.GetDirectoryName(path).Replace('\\', '/');

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "name": "flappy_drop",
+  "canvas": [1080, 1920],
+  "library": {
+    "reuse": ["Assets/FlappyDrop/Content/Shared", "Assets/FlappyDrop/Content/UI/{module}"],
+    "report": ["Assets/FlappyDrop/Content/UI"]
+  },
+  "placement": {
+    "atlas": "Assets/FlappyDrop/Content/UI/{module}/Sprites/Main",
+    "single": "Assets/FlappyDrop/Content/UI/{module}/Sprites",
+    "singleMinArea": 524288,
+    "collectedFolders": [
+      "Assets/FlappyDrop/Content/UI/CheckIn/Sprites",
+      "Assets/FlappyDrop/Content/UI/DailyQuest/Sprites",
+      "Assets/FlappyDrop/Content/Shared/Avatars/Sprites",
+      "Assets/FlappyDrop/Content/Shared/Rewards/Sprites/Coin",
+      "Assets/FlappyDrop/Content/Shared/Rewards/Sprites/Icons",
+      "Assets/FlappyDrop/Content/Shared/Rewards/Sprites/ChestIcons",
+      "Assets/FlappyDrop/Content/Shared/Rewards/Sprites/Preview",
+      "Assets/FlappyDrop/Content/Shared/Rewards/Sprites/CoinBar",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/Popup",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/Buttons",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/Play",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/Activity",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/ActivityEntry",
+      "Assets/FlappyDrop/Content/Shared/UI/Sprites/Hud",
+      "Assets/FlappyDrop/Content/UI/Game/Sprites/Hud",
+      "Assets/FlappyDrop/Content/UI/Game/Sprites/Settlement",
+      "Assets/FlappyDrop/Content/UI/Game/Sprites/MechanicUnlock",
+      "Assets/FlappyDrop/Content/UI/Game/Sprites/UnlockPopup",
+      "Assets/FlappyDrop/Content/UI/Game/Sprites/PropInstructions",
+      "Assets/FlappyDrop/Content/UI/Profile/Sprites/Popup",
+      "Assets/FlappyDrop/Content/UI/Settings/Sprites/Popup",
+      "Assets/FlappyDrop/Content/UI/LuckWheel/Sprites/Wheel",
+      "Assets/FlappyDrop/Content/UI/SpecialLeaderboard/Sprites/Main"
+    ]
+  },
+  "textureImport": {"pixelsPerUnit": 100},
+  "prefab": "Assets/FlappyDrop/Content/UI/{module}/Components/{page}_Visual.prefab",
+  "manifest": "Assets/FlappyDrop/Editor/AutoUI/Manifests/{page}.json",
+  "postImport": [
+    "FlappyDrop.Editor.UIAtlasBuilder.BuildBatch",
+    "FlappyDrop.Editor.AndroidTextureCompression.ApplyBatch"
+  ],
+  "validators": ["FlappyDrop.Editor.ArtAssetVerification.Verify"]
+}

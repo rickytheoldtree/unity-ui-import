@@ -1,0 +1,236 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEngine;
+
+namespace AutoUI.Editor
+{
+    // Applies an import plan made by `auto-ui plan`. Every input the plan was based on is re-checked before
+    // anything is written, and only files registered in the page manifest are ever modified.
+    public static class AutoUiPlanImporter
+    {
+        // -batchmode -executeMethod AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan <path> [-autoUiAcceptReview]
+        public static void ApplyFromCommandLine()
+        {
+            var args = Environment.GetCommandLineArgs();
+            var index = Array.IndexOf(args, "-autoUiPlan");
+            try
+            {
+                if (index < 0 || index + 1 >= args.Length) throw new ArgumentException("缺少 -autoUiPlan <计划路径>。");
+                var result = Apply(args[index + 1], args.Contains("-autoUiAcceptReview"));
+                EditorApplication.Exit(result.Value<bool>("ok") ? 0 : 2);
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                EditorApplication.Exit(1);
+            }
+        }
+
+        public static JObject Apply(string planPath, bool acceptReview = false)
+        {
+            planPath = Path.GetFullPath(planPath);
+            var plan = JObject.Parse(File.ReadAllText(planPath));
+            var project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            Require(plan.Value<int>("schemaVersion") == 1, "不支持的导入计划版本。");
+            Require(SamePath(plan.Value<string>("project"), project), "该计划属于另一个 Unity 项目。");
+            Require(plan["summary"].Value<int>("errors") == 0, "计划包含错误，请先处理 import-plan.html 中的错误并重新生成计划。");
+            var package = plan.Value<string>("package");
+            var layoutPath = Path.Combine(package, "layout.json");
+            var inputs = plan["inputs"];
+            Require(FileHash(layoutPath) == inputs.Value<string>("layoutSha256"), "导出包在生成计划后已变化，请重新生成计划。");
+            Require(FileHash(plan.Value<string>("profile")) == inputs.Value<string>("profileSha256"), "项目档案在生成计划后已变化，请重新生成计划。");
+            var manifestPath = plan.Value<string>("manifest");
+            var manifestHash = File.Exists(manifestPath) ? FileHash(manifestPath) : null;
+            Require(manifestHash == inputs.Value<string>("manifestSha256"), "页面登记表在生成计划后已变化，请重新生成计划。");
+            var layout = JsonConvert.DeserializeObject<LayoutDocument>(File.ReadAllText(layoutPath));
+            AutoUiImporter.Validate(layout, package, acceptReview, null, null);
+            Require(layout.documentId == plan.Value<string>("documentId"), "计划与导出包身份不一致。");
+
+            var assets = plan["assets"].Cast<JObject>().ToArray();
+            foreach (var asset in assets) VerifyUnchanged(asset, package);
+
+            var settings = (JObject)plan["textureImport"] ?? new JObject();
+            var prefabPath = plan.Value<string>("prefab");
+            var variantFolder = Path.GetDirectoryName(prefabPath).Replace('\\', '/') + "/SpriteVariants";
+            var sprites = new Dictionary<string, Sprite>();
+            var registered = new List<JObject>();
+            foreach (var asset in assets)
+            {
+                var action = asset.Value<string>("action");
+                var path = asset.Value<string>("path");
+                if (action == "create" || action == "update")
+                {
+                    AutoUiImporter.EnsureFolder(Path.GetDirectoryName(path).Replace('\\', '/'));
+                    File.WriteAllBytes(path, File.ReadAllBytes(AutoUiImporter.ResolveAsset(package, asset.Value<string>("source"))));
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                    Configure((TextureImporter)AssetImporter.GetAtPath(path), asset, settings, action == "create");
+                }
+                var renameTo = asset.Value<string>("renameTo");
+                if (!string.IsNullOrEmpty(renameTo))
+                {
+                    // Moving keeps the GUID, so references from other prefabs stay intact.
+                    var error = AssetDatabase.MoveAsset(path, renameTo);
+                    Require(string.IsNullOrEmpty(error), "重命名失败：" + path + " → " + renameTo + "：" + error);
+                    path = renameTo;
+                }
+                var baseSprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+                Require(baseSprite != null, "无法加载 Sprite：" + path);
+                foreach (var nodeId in asset["nodeIds"].Values<string>())
+                    sprites[nodeId] = SpriteFor(baseSprite, asset["borders"][nodeId].Values<float>().ToArray(), variantFolder, registered);
+                if (action != "reuse")
+                    registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path),
+                        ["contentSha256"] = asset["contentSha256"], ["nodeIds"] = asset["nodeIds"] });
+            }
+            var prefab = AutoUiImporter.SavePrefab(layout, prefabPath, sprites);
+            WriteManifest(plan, manifestPath, prefabPath, registered);
+            AssetDatabase.SaveAssets();
+
+            var result = new JObject { ["planId"] = plan["planId"], ["prefab"] = prefabPath, ["ok"] = true };
+            var checks = new JArray();
+            foreach (var method in plan["postImport"].Values<string>().Concat(plan["validators"].Values<string>()))
+            {
+                var check = new JObject { ["method"] = method };
+                try
+                {
+                    Invoke(method);
+                    check["ok"] = true;
+                }
+                catch (Exception exception)
+                {
+                    var inner = exception is TargetInvocationException && exception.InnerException != null ? exception.InnerException : exception;
+                    check["ok"] = false;
+                    check["message"] = inner.Message;
+                    result["ok"] = false;
+                }
+                checks.Add(check);
+            }
+            result["checks"] = checks;
+            File.WriteAllText(Path.ChangeExtension(planPath, ".result.json"), result.ToString(Formatting.Indented));
+            Debug.Log($"AUTO_UI_PLAN_APPLIED: {assets.Length} assets → {prefabPath}; checks ok={result["ok"]}");
+            return result;
+        }
+
+        private static void VerifyUnchanged(JObject asset, string package)
+        {
+            var path = asset.Value<string>("path");
+            var source = AutoUiImporter.ResolveAsset(package, asset.Value<string>("source"));
+            Require(FileHash(source) == asset.Value<string>("sourceSha256"), "导出包切图已变化：" + asset.Value<string>("source"));
+            Require(path.StartsWith("Assets/", StringComparison.Ordinal) && !path.Split('/').Contains(".."), "非法项目路径：" + path);
+            switch (asset.Value<string>("action"))
+            {
+                case "create":
+                    Require(!File.Exists(path), "目标位置已有文件，请重新生成计划：" + path);
+                    break;
+                case "keep":
+                    var target = asset.Value<string>("renameTo");
+                    Require(string.IsNullOrEmpty(target) || !File.Exists(target), "重命名目标已有文件，请重新生成计划：" + target);
+                    goto case "update";
+                case "update":
+                case "reuse":
+                    Require(File.Exists(path) && FileHash(path) == asset.Value<string>("projectFileSha256"), "项目素材在生成计划后已变化：" + path);
+                    var guid = asset.Value<string>("guid");
+                    Require(string.IsNullOrEmpty(guid) || AssetDatabase.AssetPathToGUID(path) == guid, "项目素材 GUID 与计划不一致：" + path);
+                    break;
+                default:
+                    throw new InvalidDataException("未知素材动作：" + asset.Value<string>("action"));
+            }
+        }
+
+        private static void Configure(TextureImporter importer, JObject asset, JObject settings, bool created)
+        {
+            // An updated file keeps the import settings project tools have applied since, such as platform compression.
+            if (created)
+            {
+                importer.textureType = TextureImporterType.Sprite;
+                importer.spriteImportMode = SpriteImportMode.Single;
+                importer.spritePixelsPerUnit = settings.Value<float?>("pixelsPerUnit") ?? 100;
+                importer.spritePivot = new Vector2(0.5f, 0.5f);
+                importer.mipmapEnabled = false;
+                importer.isReadable = false;
+                importer.alphaIsTransparency = true;
+                importer.npotScale = TextureImporterNPOTScale.None;
+                importer.sRGBTexture = true;
+                importer.textureCompression = TextureImporterCompression.Uncompressed;
+                importer.wrapMode = TextureWrapMode.Clamp;
+                var size = Mathf.Max(asset.Value<int>("width"), asset.Value<int>("height"));
+                importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(size), 32, 16384);
+                var textureSettings = new TextureImporterSettings();
+                importer.ReadTextureSettings(textureSettings);
+                textureSettings.spriteMeshType = SpriteMeshType.FullRect;
+                importer.SetTextureSettings(textureSettings);
+            }
+            var border = asset["importBorder"]?.Type == JTokenType.Array ? asset["importBorder"].Values<float>().ToArray() : new float[4];
+            importer.spriteBorder = new Vector4(border[0], border[3], border[2], border[1]);
+            importer.SaveAndReimport();
+        }
+
+        // A node whose nine-slice differs from the texture's own gets a Sprite asset sharing the same texture.
+        private static Sprite SpriteFor(Sprite baseSprite, float[] border, string folder, List<JObject> registered)
+        {
+            var expected = new Vector4(border[0], border[3], border[2], border[1]);
+            if (baseSprite.border == expected) return baseSprite;
+            var key = AutoUiImporter.Hash(System.Text.Encoding.UTF8.GetBytes(
+                AssetDatabase.GetAssetPath(baseSprite) + ":" + string.Join(",", border)));
+            var path = folder + "/spr_" + key.Substring(0, 24) + ".asset";
+            var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(path);
+            if (sprite == null)
+            {
+                AutoUiImporter.EnsureFolder(folder);
+                sprite = Sprite.Create(baseSprite.texture, baseSprite.rect, new Vector2(0.5f, 0.5f),
+                    baseSprite.pixelsPerUnit, 0, SpriteMeshType.FullRect, expected, false);
+                sprite.name = Path.GetFileNameWithoutExtension(path);
+                AssetDatabase.CreateAsset(sprite, path);
+            }
+            else Require(sprite.texture == baseSprite.texture && sprite.border == expected, "已存在的 Sprite 变体与资源不匹配：" + path);
+            if (registered.All(entry => entry.Value<string>("path") != path))
+                registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path), ["variant"] = true });
+            return sprite;
+        }
+
+        private static void WriteManifest(JObject plan, string manifestPath, string prefabPath, List<JObject> registered)
+        {
+            var previous = File.Exists(manifestPath) ? JObject.Parse(File.ReadAllText(manifestPath)) : new JObject();
+            var paths = new HashSet<string>(registered.Select(entry => entry.Value<string>("path")));
+            // Files no longer used stay registered so a later plan can still report or update them.
+            var unused = (previous["assets"] as JArray ?? new JArray()).Cast<JObject>()
+                .Where(entry => !paths.Contains(entry.Value<string>("path")) && File.Exists(entry.Value<string>("path")))
+                .Select(entry => { entry["unused"] = true; return entry; });
+            var manifest = new JObject
+            {
+                ["schemaVersion"] = 1,
+                ["page"] = plan["page"],
+                ["documentId"] = plan["documentId"],
+                ["planId"] = plan["planId"],
+                ["prefab"] = new JObject { ["path"] = prefabPath, ["guid"] = AssetDatabase.AssetPathToGUID(prefabPath) },
+                ["assets"] = new JArray(registered.Concat(unused))
+            };
+            AutoUiImporter.EnsureFolder(Path.GetDirectoryName(manifestPath).Replace('\\', '/'));
+            File.WriteAllText(manifestPath, manifest.ToString(Formatting.Indented));
+            AssetDatabase.ImportAsset(manifestPath);
+        }
+
+        private static void Invoke(string fullName)
+        {
+            var split = fullName.LastIndexOf('.');
+            var typeName = fullName.Substring(0, split);
+            var type = AppDomain.CurrentDomain.GetAssemblies().Select(assembly => assembly.GetType(typeName)).FirstOrDefault(t => t != null);
+            var method = type?.GetMethod(fullName.Substring(split + 1), BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null);
+            Require(method != null, "找不到项目方法：" + fullName);
+            method.Invoke(null, null);
+        }
+
+        private static string FileHash(string path) => File.Exists(path) ? AutoUiImporter.Hash(File.ReadAllBytes(path)) : null;
+        private static bool SamePath(string a, string b) =>
+            string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        private static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+    }
+}
