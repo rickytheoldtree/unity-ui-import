@@ -23,6 +23,8 @@
 
 32 位 COM 实际连接返回 `0x80080005 / CO_E_SERVER_EXEC_FAILURE`。随后通过 Photoshop.exe 执行只读版本探针，程序立即退出，退出码 `0xC0000135`，没有执行探针。这表示启动时缺少依赖；只读检查本地依赖发现 `ahclient.dll` 引用 `amtlib.dll`，后者在已检查的应用根目录和常规 32 位系统目录中不存在。没有修改安装、注册表或下载替代 DLL。
 
-当前注册安装需修复，或确认新安装的另一个 PS 的实际路径。**尚未完成 Photoshop 原生渲染的实机验收，不能声称一键渲染已在本机跑通。**
+以上为首次安装验证的失败记录。用户随后修复安装，再次检测到 `C:\Program Files\Adobe\Adobe Photoshop CC 2018\Photoshop.exe` 的 64 位接口，版本 19.0.0。
+
+重新验证：测试前没有 Photoshop 进程，发布版 EXE 自动启动 PS，完成小样本 3 张切图、4 个节点的脚本渲染及回填；与参考图最大通道差为 0，reviewRequired=false。输出在 `output/ps_automation_trial/package`，执行记录为同级目录的 retry-stdout.txt、retry-stderr.txt。一键调用链路已在本机跑通；大文档效果和性能仍需单独验收。
 
 Python 24 项检查通过，包括新增的“同一 PSD 上一次完整原生结果不得用于新任务”。发布版 EXE 实际调用了 32 位接口，返回退出码 1 和原始 COM 错误，已有 layout.json 内容保持不变；`output/ps_automation_trial/validation.json` 明确记录 nativeRenderPassed=false、priorLayoutUnchanged=true。这验证了失败保护，不代表原生渲染成功。桌面辅助进程仍报 sandbox setup refresh 错误，未完成窗口点击验证。
