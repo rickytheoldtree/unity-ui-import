@@ -21,12 +21,31 @@
         for (key in value) if (value.hasOwnProperty(key)) parts.push(quote(key) + ":" + stringify(value[key]));
         return "{" + parts.join(",") + "}";
     }
-    function walk(container, action) {
+    // One DOM pass per document; per-sprite visibility then runs on cached IDs only.
+    function index(container, parentKey, tree) {
+        var ids = [];
         for (var i = 0; i < container.layers.length; i++) {
-            var layer = container.layers[i];
-            action(layer);
-            if (layer.typename === "LayerSet") walk(layer, action);
+            var layer = container.layers[i], key = String(layer.id);
+            ids.push(key);
+            tree.parent[key] = parentKey;
+            tree.initial[key] = layer.visible;
+            if (layer.typename === "LayerSet") index(layer, key, tree);
         }
+        tree.children[parentKey] = ids;
+        return tree;
+    }
+    // Action Manager toggles a whole batch in one call, far faster than DOM layer.visible.
+    function setVisible(ids, visible) {
+        if (!ids.length) return;
+        var list = new ActionList();
+        for (var i = 0; i < ids.length; i++) {
+            var reference = new ActionReference();
+            reference.putIdentifier(charIDToTypeID("Lyr "), ids[i]);
+            list.putReference(reference);
+        }
+        var descriptor = new ActionDescriptor();
+        descriptor.putList(charIDToTypeID("null"), list);
+        executeAction(charIDToTypeID(visible ? "Shw " : "Hd  "), descriptor, DialogModes.NO);
     }
     function normalize(path) { return String(path).replace(/\\/g, "/").toLowerCase(); }
     try {
@@ -34,7 +53,7 @@
         app.preferences.rulerUnits = Units.PIXELS;
         var input = new File(plan.source);
         if (!input.exists || input.length !== plan.sourceBytes) throw new Error("Source PSD has changed. Export the layout again.");
-        var layers = {}, initialVisibility = {};
+        var tree = null, state = {}, touched = {};
         var currentPath = null;
         var exported = [];
         for (var n = 0; n < plan.nodes.length; n++) {
@@ -52,35 +71,46 @@
                 if (!source) { source = app.open(documentFile); ownsSource = true; }
                 work = source.duplicate("AutoUI Native Export", false);
                 if (ownsSource) { source.close(SaveOptions.DONOTSAVECHANGES); source = null; ownsSource = false; }
-                layers = {}; initialVisibility = {};
-                walk(work, function (layer) { layers[String(layer.id)] = layer; initialVisibility[String(layer.id)] = layer.visible; });
+                tree = index(work, "", {parent: {}, initial: {}, children: {}});
+                state = {}; touched = {};
+                for (var key in tree.initial) if (tree.initial.hasOwnProperty(key)) state[key] = tree.initial[key];
                 currentPath = documentPath;
             }
             app.activeDocument = work;
-            walk(work, function (layer) { layer.visible = initialVisibility[String(layer.id)]; });
+            // Isolate the target: hide siblings along its ancestor chain, keeping its own clip layers.
+            var desired = {};
             if (item.sourceLayerId >= 0) {
-                var target = layers[String(item.sourceLayerId)];
-                if (!target) throw new Error("Cannot find PSD layer ID: " + item.sourceLayerId);
-                var branch = target;
-                while (branch.parent.typename !== "Application") {
-                    var parent = branch.parent;
-                    for (var s = 0; s < parent.layers.length; s++) {
-                        var sibling = parent.layers[s];
-                        var keepClip = false;
-                        if (branch.id === target.id && item.sourceClipLayerIds)
-                            for (var c = 0; c < item.sourceClipLayerIds.length; c++)
-                                if (sibling.id === item.sourceClipLayerIds[c]) keepClip = true;
-                        if (sibling.id !== branch.id && !keepClip) sibling.visible = false;
-                    }
-                    branch.visible = true;
-                    if (parent.typename === "Document") break;
-                    branch = parent;
+                var targetKey = String(item.sourceLayerId);
+                if (!tree.parent.hasOwnProperty(targetKey)) throw new Error("Cannot find PSD layer ID: " + item.sourceLayerId);
+                var clips = {};
+                for (var c = 0; item.sourceClipLayerIds && c < item.sourceClipLayerIds.length; c++) clips[String(item.sourceClipLayerIds[c])] = true;
+                var branch = targetKey;
+                while (true) {
+                    var parentKey = tree.parent[branch], siblings = tree.children[parentKey];
+                    for (var s = 0; s < siblings.length; s++)
+                        if (siblings[s] !== branch && !(branch === targetKey && clips[siblings[s]])) desired[siblings[s]] = false;
+                    desired[branch] = true;
+                    if (parentKey === "") break;
+                    branch = parentKey;
                 }
             }
+            // Only layers whose state differs from the previous sprite are toggled.
+            var next = {}, show = [], hide = [], id;
+            for (id in touched) if (touched.hasOwnProperty(id)) next[id] = tree.initial[id];
+            for (id in desired) if (desired.hasOwnProperty(id)) next[id] = desired[id];
+            for (id in next) if (next.hasOwnProperty(id) && state[id] !== next[id]) {
+                (next[id] ? show : hide).push(Number(id));
+                state[id] = next[id];
+            }
+            setVisible(hide, false);
+            setVisible(show, true);
+            touched = desired;
             raster = work.duplicate("AutoUI " + item.id, true);
             if (raster.mode !== DocumentMode.RGB) raster.changeMode(ChangeMode.RGB);
-            raster.bitsPerChannel = BitsPerChannelType.EIGHT;
-            raster.convertProfile("sRGB IEC61966-2.1", Intent.RELATIVECOLORIMETRIC, true, false);
+            if (raster.bitsPerChannel !== BitsPerChannelType.EIGHT) raster.bitsPerChannel = BitsPerChannelType.EIGHT;
+            var profile = "";
+            try { profile = raster.colorProfileName; } catch (untagged) {}
+            if (profile !== "sRGB IEC61966-2.1") raster.convertProfile("sRGB IEC61966-2.1", Intent.RELATIVECOLORIMETRIC, true, false);
             var bounds = raster.activeLayer.bounds;
             var left = Math.max(0, Math.floor(bounds[0].as("px")));
             var top = Math.max(0, Math.floor(bounds[1].as("px")));
@@ -90,6 +120,8 @@
             raster.crop([new UnitValue(left, "px"), new UnitValue(top, "px"), new UnitValue(right, "px"), new UnitValue(bottom, "px")]);
             var options = new PNGSaveOptions();
             options.interlaced = false;
+            // Auto UI re-encodes every sprite, so Photoshop's slow maximum compression is wasted.
+            try { options.compression = 1; } catch (unsupported) {}
             raster.saveAs(new File(plan.destination + "/img_" + item.id + ".png"), options, true, Extension.LOWERCASE);
             exported.push({id: item.id, rect: {x: left, y: top, width: right - left, height: bottom - top}});
             raster.close(SaveOptions.DONOTSAVECHANGES); raster = null;

@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image
 from psd_tools import PSDImage
 from psd_tools.api.layers import AdjustmentLayer
+from psd_tools.composite.utils import has_fill
 from psd_tools.constants import BlendMode
 
 from . import __version__
@@ -87,6 +88,37 @@ def _effectful(layer) -> bool:
 def _needs_backdrop(layer) -> bool:
     return (not layer.clipping and (layer.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH)
                                    or isinstance(layer, AdjustmentLayer)))
+
+
+def _native_reasons(layer, document) -> list[str]:
+    """Why psd-tools may differ from Photoshop for one rendered sprite.
+
+    Stored layer pixels already come from Photoshop; only effects, adjustments, blending and
+    fills redrawn from vector data are computed by psd-tools. Empty means no Photoshop pass is needed.
+    """
+    reasons = set()
+    stack = list(layer) if layer is document else [layer, *([] if layer.is_group() else layer.clip_layers)]
+    while stack:
+        item = stack.pop()
+        if item is not layer and not item.visible:
+            continue
+        if isinstance(item, AdjustmentLayer):
+            reasons.add("adjustment")
+        if _effectful(item):
+            reasons.add("effects")
+        if item.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH):
+            reasons.add("blendMode")
+        # psd-tools ignores mask feather and density from the Properties panel.
+        parameters = item.mask._data.parameters if item.mask else None
+        if parameters and (parameters.user_mask_feather or parameters.vector_mask_feather
+                           or parameters.user_mask_density not in (None, 255)
+                           or parameters.vector_mask_density not in (None, 255)):
+            reasons.add("maskFeather")
+        if item.is_group():
+            stack.extend(item)
+        elif not item.has_pixels() and has_fill(item):
+            reasons.add("vectorFill")
+    return sorted(reasons)
 
 
 def export_psd(source: str | Path, output: str | Path, config: dict | None = None,
@@ -237,6 +269,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             node["rect"] = _rect(box)
             node["trimOffset"] = {"x": box[0] - node["layoutRect"]["x"], "y": box[1] - node["layoutRect"]["y"]}
             node["merged"] = bool(group)
+            node["nativeReasons"] = _native_reasons(layer, psd)
             nodes.append(node)
             assembled.alpha_composite(cropped, (box[0], box[1]))
             if node["kind"] == "text":
