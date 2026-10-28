@@ -20,7 +20,7 @@ from .exporter import ExportError, file_sha256, read_json, safe_file, write_json
 from .resources import perceptual_hash, pixel_digest
 
 PROFILE_KEYS = {"schemaVersion", "name", "canvas", "library", "placement", "naming", "textureImport",
-                "prefab", "manifest", "postImport", "validators"}
+                "prefab", "manifest", "postImport", "validators", "integration"}
 # Photoshop's default layer names say nothing about the asset.
 DEFAULT_NAME = re.compile(r"(图层|layer|组|group|矩形|rectangle|圆角矩形|rounded rectangle|椭圆|ellipse|形状|shape|"
                           r"多边形|polygon|直线|line|路径|path)?\s*\d*", re.IGNORECASE)
@@ -210,6 +210,18 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
         matches = by_content.get(record["contentSha256"], [])
         sprites = [path for path in matches if index[path]["sprite"]]
         own = next((path for path in sprites if path in owned), None)
+        # The page config may choose a visually identical project sprite that differs only in rounding.
+        chosen = {nodes[node_id].get("reuse") for node_id in node_ids} - {None}
+        if chosen:
+            target = chosen.pop() if len(chosen) == 1 else None
+            candidate = index.get(target) if target else None
+            if candidate is None or not candidate["sprite"] or candidate["size"] != [record["width"], record["height"]]:
+                issue("error", "REUSE_INVALID", "页面配置指定的复用素材不存在、不是单张 Sprite、尺寸不同，或同一张图指定了多个目标。", node_ids, target or "")
+            else:
+                entry.update(action="reuse", path=target, guid=candidate["guid"], projectFileSha256=candidate["fileSha256"])
+                issue("info", "REUSE_BY_CONFIG", "按页面配置复用项目素材（像素不完全一致）。", node_ids, target)
+                assets.append(entry)
+                continue
         reusable = sorted((path for path in sprites if any(_inside(path, scope) for scope in reuse_scopes)),
                           key=lambda path: (not _inside(path, single_folder) and not _inside(path, atlas_folder), path))
         if own or reusable:

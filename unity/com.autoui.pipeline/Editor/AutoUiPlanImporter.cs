@@ -32,6 +32,31 @@ namespace AutoUI.Editor
             }
         }
 
+        // For a project whose editor is open, where batchmode cannot run.
+        [MenuItem("Tools/Auto UI/执行导入计划…")]
+        private static void ApplyFromMenu()
+        {
+            var path = EditorUtility.OpenFilePanel("选择 import-plan.json", "", "json");
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                var package = JObject.Parse(File.ReadAllText(path)).Value<string>("package");
+                var review = JObject.Parse(File.ReadAllText(Path.Combine(package, "layout.json"))).Value<bool>("reviewRequired");
+                if (review && !EditorUtility.DisplayDialog("待检查的效果", "导出包仍有待检查的效果差异。已查看 report.html 并接受吗？", "接受并导入", "取消"))
+                    return;
+                var result = Apply(path, review);
+                var failed = result["checks"].Where(check => !check.Value<bool>("ok"))
+                    .Select(check => check.Value<string>("method") + "：" + check.Value<string>("message")).ToArray();
+                EditorUtility.DisplayDialog("Auto UI", failed.Length == 0 ? "导入完成，项目校验全部通过。" :
+                    "导入完成，但以下项目校验未通过：\n" + string.Join("\n", failed), "确定");
+            }
+            catch (Exception exception)
+            {
+                Debug.LogException(exception);
+                EditorUtility.DisplayDialog("Auto UI 导入未完成", exception.Message, "确定");
+            }
+        }
+
         public static JObject Apply(string planPath, bool acceptReview = false)
         {
             planPath = Path.GetFullPath(planPath);
@@ -171,10 +196,14 @@ namespace AutoUI.Editor
         }
 
         // A node whose nine-slice differs from the texture's own gets a Sprite asset sharing the same texture.
+        // Without a nine-slice the Image draws Simple and ignores the sprite's border, so the sprite is used as is.
         private static Sprite SpriteFor(Sprite baseSprite, float[] border, string folder, List<JObject> registered)
         {
             var expected = new Vector4(border[0], border[3], border[2], border[1]);
-            if (baseSprite.border == expected) return baseSprite;
+            if (expected == Vector4.zero || baseSprite.border == expected) return baseSprite;
+            // sprite.texture may already be a packed atlas page; the source PNG is the single-sprite texture.
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(AssetDatabase.GetAssetPath(baseSprite));
+            Require(texture != null, "无法加载九宫格变体的源纹理：" + AssetDatabase.GetAssetPath(baseSprite));
             var key = AutoUiImporter.Hash(System.Text.Encoding.UTF8.GetBytes(
                 AssetDatabase.GetAssetPath(baseSprite) + ":" + string.Join(",", border)));
             var path = folder + "/spr_" + key.Substring(0, 24) + ".asset";
@@ -182,12 +211,12 @@ namespace AutoUI.Editor
             if (sprite == null)
             {
                 AutoUiImporter.EnsureFolder(folder);
-                sprite = Sprite.Create(baseSprite.texture, baseSprite.rect, new Vector2(0.5f, 0.5f),
+                sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f),
                     baseSprite.pixelsPerUnit, 0, SpriteMeshType.FullRect, expected, false);
                 sprite.name = Path.GetFileNameWithoutExtension(path);
                 AssetDatabase.CreateAsset(sprite, path);
             }
-            else Require(sprite.texture == baseSprite.texture && sprite.border == expected, "已存在的 Sprite 变体与资源不匹配：" + path);
+            else Require(sprite.texture == texture && sprite.border == expected, "已存在的 Sprite 变体与资源不匹配：" + path);
             if (registered.All(entry => entry.Value<string>("path") != path))
                 registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path), ["variant"] = true });
             return sprite;

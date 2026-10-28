@@ -8,3 +8,4 @@ output/
 *.egg-info/
 *.spec
 .DS_Store
+skills/*/tool.json

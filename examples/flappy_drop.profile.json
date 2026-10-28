@@ -1,10 +1,18 @@
 {
   "schemaVersion": 1,
   "name": "flappy_drop",
-  "canvas": [1080, 1920],
+  "canvas": [
+    1080,
+    1920
+  ],
   "library": {
-    "reuse": ["Assets/FlappyDrop/Content/Shared", "Assets/FlappyDrop/Content/UI/{module}"],
-    "report": ["Assets/FlappyDrop/Content/UI"]
+    "reuse": [
+      "Assets/FlappyDrop/Content/Shared",
+      "Assets/FlappyDrop/Content/UI/{module}"
+    ],
+    "report": [
+      "Assets/FlappyDrop/Content/UI"
+    ]
   },
   "placement": {
     "atlas": "Assets/FlappyDrop/Content/UI/{module}/Sprites/Main",
@@ -36,12 +44,31 @@
       "Assets/FlappyDrop/Content/UI/SpecialLeaderboard/Sprites/Main"
     ]
   },
-  "textureImport": {"pixelsPerUnit": 100},
+  "textureImport": {
+    "pixelsPerUnit": 100
+  },
   "prefab": "Assets/FlappyDrop/Content/UI/{module}/Components/{page}_Visual.prefab",
   "manifest": "Assets/FlappyDrop/Editor/AutoUI/Manifests/{page}.json",
   "postImport": [
     "FlappyDrop.Editor.UIAtlasBuilder.BuildBatch",
     "FlappyDrop.Editor.AndroidTextureCompression.ApplyBatch"
   ],
-  "validators": ["FlappyDrop.Editor.ArtAssetVerification.Verify"]
+  "validators": [
+    "FlappyDrop.Editor.ArtAssetVerification.Verify"
+  ],
+  "integration": {
+    "panelPrefab": "Assets/FlappyDrop/Content/UI/{module}/Prefabs/{page}.prefab",
+    "panelScript": "Assets/FlappyDrop/Scripts/UI/{page}.cs",
+    "docs": [
+      "Assets/FlappyDrop/Content/README.md",
+      "Assets/FlappyDrop/Content/ArtGuide.md"
+    ],
+    "notes": [
+      "弹窗面板继承 RicKit.UI.Panels.PopUIPanel 并实现 ICanGetLocator<Main>；服务用 this.TryGetService / this.GetService 获取。参考 Scripts/UI/UICheckIn.cs。",
+      "按钮、文字等用 [SerializeField] 字段引用，在 Awake 中 AddListener；面板预制体嵌套工具生成的 {page}_Visual，不直接改视觉预制体内部。",
+      "文字用 TextMeshProUGUI 加 FlappyDrop.Localization.LocalizedText（key 在 Content/Data/Localization 的语言 JSON）；字体用 Shared/Fonts/Default SDF，描边、阴影用 Shared/Fonts/Materials 里的现有材质。",
+      "奖励图标走 Shared/Rewards/Config/RewardIcons.asset；奖励项、按钮、标题等公共件优先嵌套 Shared/UI/Components 与 Shared/Rewards/Components 的预制体。",
+      "新面板需要在 AssetLocations.UIPrefab 的映射中加入，并按 Content/README.md 的“加载、收集与分包”确认收集范围；这属于项目代码改动，需先征得同意。"
+    ]
+  }
 }
