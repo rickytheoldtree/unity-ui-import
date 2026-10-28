@@ -13,13 +13,14 @@ from .exporter import export_psd, read_json
 def launch():
     root = tk.Tk()
     root.title("Auto UI · PSD 跨引擎导出")
-    root.geometry("780x560")
-    root.minsize(650, 450)
+    root.geometry("820x660")
+    root.minsize(760, 600)
     frame = ttk.Frame(root, padding=24)
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="PSD → 切图与布局", font=("Microsoft YaHei UI", 20, "bold")).pack(anchor="w")
     ttk.Label(frame, text="一次导出，供 Unity、Cocos、Godot 等引擎组装。原 PSD 与图层名字保持不变。").pack(anchor="w", pady=(8, 16))
     source, output, config = tk.StringVar(), tk.StringVar(), tk.StringVar()
+    smart_depth = tk.StringVar(value="1")
     events = queue.Queue()
     running = False
     report_path = None
@@ -42,7 +43,11 @@ def launch():
     field("独立导出目录", output, lambda: output.set(filedialog.askdirectory() or output.get()))
     field("节点配置 JSON（可选，指定按钮、文字、合并分组）", config,
           lambda: config.set(filedialog.askopenfilename(filetypes=[("JSON", "*.json")]) or config.get()))
-    status = tk.StringVar(value="准备就绪。切图按稳定 ID 命名，美术原名保存在布局和报告中。")
+    depth_row = ttk.Frame(frame)
+    depth_row.pack(fill="x", pady=(0, 8))
+    ttk.Label(depth_row, text="智能对象展开层数（0 保留整图，配置文件可覆盖）").pack(side="left")
+    ttk.Spinbox(depth_row, from_=0, to=4, textvariable=smart_depth, width=4).pack(side="right")
+    status = tk.StringVar(value="准备就绪。节点按稳定 ID 追踪，相同像素的图片自动复用。")
     ttk.Label(frame, textvariable=status, wraplength=700).pack(anchor="w", pady=(6, 8))
     log = tk.Text(frame, height=8, state="disabled", font=("Microsoft YaHei UI", 10))
     log.pack(fill="both", expand=True)
@@ -54,14 +59,16 @@ def launch():
         if not source.get() or not output.get():
             messagebox.showerror("缺少输入", "请选择 PSD/PSB 和导出目录。")
             return
-        inputs = (source.get(), output.get(), config.get())
+        inputs = (source.get(), output.get(), config.get(), smart_depth.get())
         running = True
         export_button.configure(state="disabled")
         report_button.configure(state="disabled")
 
         def work():
             try:
-                result = export_psd(inputs[0], inputs[1], read_json(Path(inputs[2])) if inputs[2] else None,
+                options = read_json(Path(inputs[2])) if inputs[2] else {}
+                options.setdefault("smartDepth", int(inputs[3]))
+                result = export_psd(inputs[0], inputs[1], options,
                                     progress=lambda message: events.put(("progress", message)))
                 events.put(("done", result))
             except Exception as exc:
@@ -124,7 +131,7 @@ def launch():
                 else:
                     report_path = Path(value["output"]) / "report.html"
                     report_button.configure(state="normal")
-                    status.set(f"已导出 {value['spriteCount']} 张图。" + ("存在需要确认的效果，请查看报告。" if value["reviewRequired"] else "自动检查通过。"))
+                    status.set(f"{value.get('imageNodeCount', value['spriteCount'])} 个图片节点，共用 {value['spriteCount']} 张图，节省 {value.get('reusedImageCount', 0)} 次重复。" + ("请检查效果报告。" if value["reviewRequired"] else "自动检查通过。"))
         root.after(100, pump)
 
     def close():

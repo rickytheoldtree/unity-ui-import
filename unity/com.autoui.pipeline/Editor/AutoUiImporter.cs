@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using TMPro;
@@ -38,8 +41,8 @@ namespace AutoUI.Editor
             if (existing != null && (existing.GetComponent<AutoUiView>() == null ||
                                      existing.GetComponent<AutoUiView>().DocumentId != layout.documentId))
                 throw new InvalidOperationException("拒绝覆盖不属于此导出包的 Prefab。");
-            EnsureFolder(folder + "/Sprites");
-            var sprites = ImportSprites(layout, sourceRoot, folder);
+            EnsureFolder(folder);
+            var sprites = ImportSprites(layout, sourceRoot, outputRoot + "/SharedSprites");
             var root = existing != null ? PrefabUtility.LoadPrefabContents(prefabPath) :
                 new GameObject("Visual_" + layout.documentId, typeof(RectTransform), typeof(AutoUiView));
             try
@@ -230,34 +233,77 @@ namespace AutoUI.Editor
 
         private static Dictionary<string, Sprite> ImportSprites(LayoutDocument layout, string sourceRoot, string folder)
         {
+            EnsureFolder(folder);
             var result = new Dictionary<string, Sprite>();
+            var imported = new Dictionary<string, Sprite>();
+            var textures = new Dictionary<string, Sprite>();
             foreach (var node in layout.nodes.Where(x => !string.IsNullOrEmpty(x.asset)))
             {
-                var destination = folder + "/Sprites/img_" + node.id + ".png";
-                File.Copy(ResolveAsset(sourceRoot, node.asset), destination, true);
-                AssetDatabase.ImportAsset(destination, ImportAssetOptions.ForceSynchronousImport);
-                var importer = (TextureImporter)AssetImporter.GetAtPath(destination);
-                importer.textureType = TextureImporterType.Sprite;
-                importer.spriteImportMode = SpriteImportMode.Single;
-                importer.spritePixelsPerUnit = 100;
-                importer.spritePivot = new Vector2(0.5f, 0.5f);
-                importer.spriteBorder = new Vector4(node.border[0], node.border[3], node.border[2], node.border[1]);
-                importer.mipmapEnabled = false;
-                importer.isReadable = false;
-                importer.alphaIsTransparency = true;
-                importer.npotScale = TextureImporterNPOTScale.None;
-                importer.sRGBTexture = true;
-                importer.textureCompression = TextureImporterCompression.Uncompressed;
-                importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Max(node.rect.width, node.rect.height))), 32, 16384);
-                importer.wrapMode = TextureWrapMode.Clamp;
-                var settings = new TextureImporterSettings();
-                importer.ReadTextureSettings(settings);
-                settings.spriteMeshType = SpriteMeshType.FullRect;
-                importer.SetTextureSettings(settings);
-                importer.SaveAndReimport();
-                result.Add(node.id, AssetDatabase.LoadAssetAtPath<Sprite>(destination));
+                var source = ResolveAsset(sourceRoot, node.asset);
+                var sourceBytes = File.ReadAllBytes(source);
+                var pngHash = Hash(sourceBytes);
+                var border = string.Join(",", node.border.Select(value => value.ToString("R", CultureInfo.InvariantCulture)));
+                // 同图同边距共享 Sprite；不同边距的 Sprite 变体引用同一底层纹理。
+                var key = Hash(Encoding.UTF8.GetBytes(pngHash + ":" + border));
+                if (imported.TryGetValue(key, out var shared))
+                {
+                    result.Add(node.id, shared);
+                    continue;
+                }
+                var destination = folder + "/img_" + pngHash + ".png";
+                if (!textures.TryGetValue(pngHash, out var baseSprite))
+                {
+                    if (!File.Exists(destination) || Hash(File.ReadAllBytes(destination)) != pngHash)
+                        File.WriteAllBytes(destination, sourceBytes);
+                    AssetDatabase.ImportAsset(destination, ImportAssetOptions.ForceSynchronousImport);
+                    var importer = (TextureImporter)AssetImporter.GetAtPath(destination);
+                    importer.textureType = TextureImporterType.Sprite;
+                    importer.spriteImportMode = SpriteImportMode.Single;
+                    importer.spritePixelsPerUnit = 100;
+                    importer.spritePivot = new Vector2(0.5f, 0.5f);
+                    importer.spriteBorder = Vector4.zero;
+                    importer.mipmapEnabled = false;
+                    importer.isReadable = false;
+                    importer.alphaIsTransparency = true;
+                    importer.npotScale = TextureImporterNPOTScale.None;
+                    importer.sRGBTexture = true;
+                    importer.textureCompression = TextureImporterCompression.Uncompressed;
+                    importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Max(node.rect.width, node.rect.height))), 32, 16384);
+                    importer.wrapMode = TextureWrapMode.Clamp;
+                    var settings = new TextureImporterSettings();
+                    importer.ReadTextureSettings(settings);
+                    settings.spriteMeshType = SpriteMeshType.FullRect;
+                    importer.SetTextureSettings(settings);
+                    importer.SaveAndReimport();
+                    baseSprite = AssetDatabase.LoadAssetAtPath<Sprite>(destination);
+                    textures.Add(pngHash, baseSprite);
+                }
+                var sprite = baseSprite;
+                if (node.border.Any(value => value > 0))
+                {
+                    var variantPath = folder + "/spr_" + key + ".asset";
+                    var expectedBorder = new Vector4(node.border[0], node.border[3], node.border[2], node.border[1]);
+                    sprite = AssetDatabase.LoadAssetAtPath<Sprite>(variantPath);
+                    if (sprite == null)
+                    {
+                        sprite = Sprite.Create(baseSprite.texture, baseSprite.rect, new Vector2(0.5f, 0.5f),
+                            100, 0, SpriteMeshType.FullRect, expectedBorder, false);
+                        sprite.name = "spr_" + key;
+                        AssetDatabase.CreateAsset(sprite, variantPath);
+                    }
+                    else if (sprite.texture != baseSprite.texture || sprite.border != expectedBorder)
+                        throw new InvalidDataException("已存在的 Sprite 变体与资源不匹配：" + variantPath);
+                }
+                imported.Add(key, sprite);
+                result.Add(node.id, sprite);
             }
             return result;
+        }
+
+        private static string Hash(byte[] bytes)
+        {
+            using (var algorithm = SHA256.Create())
+                return BitConverter.ToString(algorithm.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
         }
 
         private static void EnsureFolder(string path)

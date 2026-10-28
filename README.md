@@ -2,6 +2,19 @@
 
 本地运行的两阶段工具。第一阶段与引擎无关，第二阶段目前实现 Unity uGUI 导入器。Cocos、Godot 可消费同一份协议，**尚未实现对应引擎的导入器**。
 
+## v0.2：智能对象与重复素材
+
+- 默认展开一层内嵌 PSD/PSB 智能对象；桌面界面、CLI `--smart-depth` 或配置 `smartDepth` 可设为 0–4。0 保留整图。
+- 智能对象内部 ID 带命名空间，例如 `l_293__l_935`，避免不同内嵌文档 ID 冲突。内部平移、缩放与透明边偏移映射回主画布。
+- 当前支持正向、轴对齐缩放和平移，以及实际未变形的规则 custom warp 网格。真实变形、旋转、透视、外层蒙版/效果依赖和非 PSD 内容保留整图，并在报告说明原因。链接型智能对象不擅自读取外部路径。
+- 剪贴层随对应基底素材导出，普通分组不会仅因一个剪贴调整层而整体合并。
+- 每个 UI 节点独立保留位置、层级、文字和交互配置；RGBA 像素完全相同的图片共用一个 `assetId` 和 PNG。完全透明像素的 RGB 统一为零，半透明像素仍精确比较。
+- Unity 在 `SharedSprites` 复用素材，可跨不同 PSD 导出的文档复用。同图不同九宫格生成不同 Sprite 资产，但引用同一个底层 Texture。
+- 只做精确去重，不把近似颜色、不同状态、不同烘焙分辨率的素材自动当作同一张图。不同尺寸已烘焙成不同像素的素材仍保留独立资源；暂不猜测运行时染色或缩放策略。
+- 不再使用美术图层名作为图片身份。旧导出目录中已不被引用的文件不会自动删除，请以 `layout.json` 的 `assets` 和报告图库为准。
+
+这份真实样本的 v0.2 默认导出：**144 节点、111 图片实例、88 张独立 PNG，复用 23 次**。炮台、底部按钮、上部按钮分别展开为 28、29、28 个子节点；7 个相同炮台底座共用一图，4 个底部按钮底图共用一图。默认还会展开其他满足条件的智能对象；例如希望公主作为完整素材保留，可配置 `"l_297": {"expand": false}`。
+
 ## 推荐结构
 
 ```text
@@ -29,7 +42,7 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 
 | 文件 | 用途 |
 | --- | --- |
-| `sprites/img_l_530.png` | 按稳定图层身份命名的透明切图 |
+| `sprites/img_r_<sha256>.png` | 按规范化像素内容命名的透明切图，供多个节点引用 |
 | `layout.json` | 引擎无关的节点、层级、全局位置、顺序、资源与控件类型 |
 | `source-layers.json` | 原始图层名字、路径、PSD ID、类型、文字信息；包含被合并的子图层 |
 | `reference.png` | PSD 保存的缓存合成图，不代表实时 Photoshop 重渲染 |
@@ -38,17 +51,17 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 | `report.html` / `report.json` | 可视检查与程序检查结果 |
 | `.auto-ui-state.json` | 文档稳定身份与来源；请保留以支持后续更新 |
 
-默认只导出可见图层，文字默认保留为图片以保证外观，并附带能读取到的原始文字元数据。有混合、剪贴、组蒙版等相互依赖时自动合并相应分组。智能对象默认按合成图导出，**不拆解其内嵌 PSD**。这意味着一张已经把多个按钮合在一起的图片，不会自动变成多个交互控件。
+默认只导出可见图层。文字默认导出图片并附带可读取到的文字元数据，指定 kind=text 后生成引擎文字。有跨层混合、组蒙版等依赖时合并相应局部分组。内嵌 PSD 智能对象默认展开一层；真正已经压平的位图不会自动推断多个按钮。
 
 ### 命名：不要求美术改名
 
-- 文件统一为 `img_<stable-id>.png`；不使用图层原名生成文件路径。
+- 节点用稳定源 ID，PNG 用 `img_r_<像素摘要>.png`；不使用图层原名生成文件路径。
 - `l_530` 来自 PSD 内部的唯一 layer ID。中文、重复名字、改名、同文档内移动都不影响文件身份。
 - 原名保存在 `sourceName` 与 `sourcePath`，报告可以回查。
 - 若 PSD 缺少或重复 layer ID，退化为 `f_<结构哈希>` 并报告重排风险。
 - 复制/重建图层会产生新身份；另存为另一份 PSD 应使用独立输出目录。
 - 不根据“组 1”“背景”等普通名字猜按钮语义；通过配置指定。
-- 修改 `name` 别名不会改变资源身份。Unity 节点仍用稳定 ID 命名，通过 `AutoUiView.Find(id)` 查找。
+- 修改 `name` 别名不会改变资源身份。修改图片像素会产生新资源，更新时节点引用自动切换；旧文件保留。Unity 节点通过 `AutoUiView.Find(id)` 查找。
 
 ### 节点配置
 
@@ -57,6 +70,7 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 ```json
 {
   "schemaVersion": 1,
+  "smartDepth": 1,
   "nodes": {
     "l_20": { "kind": "button", "name": "login" },
     "l_30": { "border": [3, 4, 5, 6], "anchor": "center" },
@@ -65,7 +79,7 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 }
 ```
 
-以上 ID 为示例，必须替换为当前 PSD 的真实 ID。配置支持 `kind`（group/image/button/text）、`merge`、`ignore`、`name`、`text`、`border`、`anchor`。九宫格顺序统一为 **左、上、右、下**；锚点支持 topLeft/topRight/bottomLeft/bottomRight/center/stretch。原始文字的单一基础样式可以生成 TMP；多样式、变形和字体替换需要人工验收。
+以上 ID 为示例，必须替换为当前 PSD 的真实 ID。配置支持 `kind`（group/image/button/text）、`merge`、`ignore`、`name`、`text`、`border`、`anchor`、`expand`。可用 `expand=false` 或 `merge=true` 保留指定智能对象。九宫格顺序统一为 **左、上、右、下**；锚点支持 topLeft/topRight/bottomLeft/bottomRight/center/stretch。文字单一样式可以生成 TMP；多样式、变形和字体替换需要人工验收。
 
 ### Photoshop 原生渲染（保留复杂效果）
 
@@ -73,8 +87,8 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 
 1. 完成普通导出，在窗口点击“生成 Photoshop 原生脚本”。
 2. 在安装 Photoshop 的机器上，选择“文件 → 脚本 → 浏览”，运行导出目录中的 `photoshop-export.jsx`。
-3. 脚本按同一组 PSD layer ID 隔离并原生渲染 PNG，只操作临时副本，不保存修改源文件。
-4. 回到工具点击“合并 Photoshop 导出结果”，重新生成相同协议并检查差异。
+3. 任务自动提取需要的内嵌文档到 `native-render/inputs`，脚本按对应文档中的 layer ID 隔离原生渲染，保留基底的剪贴依赖，只操作临时副本。
+4. 回到工具点击“合并 Photoshop 导出结果”，内部坐标重新映射回主画布、重新精确去重，并检查差异。
 
 此入口已实现任务生成、源文件校验、原生结果校验与回填；**Photoshop 脚本尚未在 Photoshop 实机运行验证**。准备生产使用前，应在美术机器上验证一次。引擎无须知道使用哪个渲染后端。
 
@@ -100,7 +114,7 @@ AutoUI.exe finalize-photoshop 'D:\art\page_export'
 5. 查看效果报告。有待检查项时，需要在窗口明确确认后才能导入。
 6. 点击“生成 / 更新视觉 Prefab”，再放入预览 Canvas 查看。
 
-结果位于 `Assets/AutoUI/Generated/<documentId>/Visual.prefab`。所有节点、PNG 和 `.meta` 保持稳定路径。更新时直接修改原 Prefab 内容，已验证改美术名字不会改变 Sprite GUID 和原有节点 local file ID。移除的源节点从生成 Prefab 移除，旧 PNG 暂时保留，避免误删其他引用。
+结果位于 `Assets/AutoUI/Generated/<documentId>/Visual.prefab`，共享 PNG 与 Sprite 变体位于 `Assets/AutoUI/Generated/SharedSprites`。节点身份与图片身份分开，改美术名字不会改变相同素材的 Sprite GUID 和原有节点 local file ID。更新时修改原 Prefab 内容；移除的源节点从 Prefab 移除，旧资源暂时保留。图片变成可展开智能对象时，原节点保留为容器，原 Image 组件被内部子节点代替。
 
 生成 Prefab 由工具管理。将现有 RicKit 面板和业务脚本放在外层 Prefab，再嵌套 Visual。按钮只生成 Button 组件，不猜测业务回调。实际屏幕适配仍需要显式锚点和布局配置；预览 Canvas 使用 PSD 画布作为参考分辨率，接入两个游戏时再按其 1080×1920 Canvas 规则验收。
 
@@ -111,13 +125,13 @@ button.onClick.AddListener(OnLogin);
 
 ## 验证记录
 
-- Python：12 项关键验证通过，覆盖透明裁切、顺序、坐标、重复名、改名重排、组透明度、九宫格、失败保留上次结果、越界路径、目录归属及 Photoshop 任务回填与过期检查。
+- Python：17 项关键验证通过，新增智能对象命名空间、二层嵌套坐标、缩放裁切、规则变形判断、精确资源去重、嵌入文档原生任务及本地坐标回填。
 - Unity 2022.3.62f2 隔离项目：实际编译、生成 Prefab、坐标转换、九宫格边距转换、Button、Sprite GUID 和 Prefab local file ID 稳定性、待检查结果拦截和路径检查通过。
 - Unity GPU 实际渲染与切图重组结果比较：测试页逐像素一致；真实 UI 页无像素超过 3/255 容差，最大通道差 1/255。
 - EXE CLI 已独立执行导出。桌面窗口的自动视觉检查因 Computer Use 辅助进程启动失败而未完成。
 - 项目火山 PSB：6 张切图，重组差异在容差内。
-- 用户提供的“最终版-背景-顶部高960.psd”：约 769 MB、1920×1920、336 源图层；默认规则导出 15 张 PNG、16 节点。**3.42% 像素超过 3/255 容差，主要涉及道路阴影、边缘效果，未通过视觉验收。** 已成功生成 Unity 视觉 Prefab。
-- 该 PSD 外层没有独立文字层，部分 HUD 是合成图片或智能对象。不可从这些像素可靠恢复独立文字和多个按钮。
+- 用户提供的“最终版-背景-顶部高960.psd”：约 769 MB、1920×1920；v0.2 展开智能对象后导出 88 个资源、144 节点。**约 5.00% 像素超过 3/255 容差，仍受第三方特效/调整层/变换渲染限制，未通过原稿视觉验收。** 已成功生成 Unity 视觉 Prefab；Unity 渲染与切图重组一致。
+- 该 PSD 外层没有独立文字层，但三个 HUD 智能对象内存在独立文字和组件。现已读取内部结构，保留原始文字元数据，并默认导出为图片。
 
 ## 开发与构建
 

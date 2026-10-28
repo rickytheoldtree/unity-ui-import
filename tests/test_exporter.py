@@ -52,7 +52,8 @@ class ExportTests(unittest.TestCase):
         red = layout["nodes"][2]
         self.assertEqual(red["parentId"], "l_20")
         self.assertEqual(red["rect"], {"x": 30, "y": 60, "width": 50, "height": 40})
-        self.assertEqual(red["asset"], "sprites/img_l_30.png")
+        self.assertTrue(red["asset"].startswith("sprites/img_r_"))
+        self.assertEqual(red["assetId"], layout["assets"][1]["id"])
         self.assertEqual(red["sourceName"], "../中文:CON.png")
         self.assertEqual(result["comparison"]["differentPixelFraction"], 0)
         with Image.open(self.output / "reconstructed.png") as image:
@@ -61,7 +62,8 @@ class ExportTests(unittest.TestCase):
     def test_rename_reorder_preserves_identity_and_adjacent_meta(self):
         export_psd(self.source, self.output)
         old_id = self.layout()["documentId"]
-        meta = self.output / "sprites/img_l_30.png.meta"
+        old_asset = self.layout()["nodes"][2]["asset"]
+        meta = self.output / (old_asset + ".meta")
         meta.write_text("unity-guid", encoding="utf-8")
         psd = PSDImage.open(self.source)
         psd[1][0].name = "New name"
@@ -69,7 +71,7 @@ class ExportTests(unittest.TestCase):
         psd.save(self.source)
         export_psd(self.source, self.output)
         nodes = {n["id"]: n for n in self.layout()["nodes"]}
-        self.assertEqual(nodes["l_30"]["asset"], "sprites/img_l_30.png")
+        self.assertEqual(nodes["l_30"]["asset"], old_asset)
         self.assertEqual(nodes["l_30"]["sourceName"], "New name")
         self.assertEqual(self.layout()["documentId"], old_id)
         self.assertEqual(meta.read_text(), "unity-guid")
@@ -105,11 +107,12 @@ class ExportTests(unittest.TestCase):
     def test_failed_export_leaves_prior_package_intact(self):
         export_psd(self.source, self.output)
         before = (self.output / "layout.json").read_bytes()
-        sprite = (self.output / "sprites/img_l_30.png").read_bytes()
+        sprite_path = self.output / self.layout()["nodes"][2]["asset"]
+        sprite = sprite_path.read_bytes()
         with self.assertRaises(ExportError):
             export_psd(self.source, self.output, {"nodes": {"l_30": {"border": [1000, 0, 1000, 0]}}})
         self.assertEqual((self.output / "layout.json").read_bytes(), before)
-        self.assertEqual((self.output / "sprites/img_l_30.png").read_bytes(), sprite)
+        self.assertEqual(sprite_path.read_bytes(), sprite)
 
     def test_refuses_other_source_and_unowned_directory(self):
         self.output.mkdir()

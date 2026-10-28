@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 results = {}
 for name, source, target in (
     ("fixture", ROOT / ".work/fixture_export/reconstructed.png", ROOT / "output/unity-fixture.png"),
-    ("background", ROOT / "output/background_top960/reconstructed.png", ROOT / "output/unity-background.png"),
+    ("background", ROOT / "output/background_top960_v2/reconstructed.png", ROOT / "output/unity-background-v2.png"),
 ):
     def rgba(path):
         with Image.open(path) as image:

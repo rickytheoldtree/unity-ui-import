@@ -22,6 +22,7 @@ def main(argv=None):
     export.add_argument("source", type=Path)
     export.add_argument("--output", "-o", required=True, type=Path)
     export.add_argument("--config", type=Path)
+    export.add_argument("--smart-depth", type=int, choices=range(5), help="智能对象展开层数：0 保留整图，默认 1")
     export.add_argument("--strict", action="store_true", help="需要人工检查时返回退出码 2，导出包仍保留")
     commands.add_parser("gui", help="打开本地桌面界面")
     job = commands.add_parser("photoshop-job", help="生成 Photoshop 原生导出脚本")
@@ -43,7 +44,10 @@ def main(argv=None):
             from .photoshop import finalize_job
             print(json.dumps(finalize_job(args.output), ensure_ascii=False))
             return 0
-        result = export_psd(args.source, args.output, read_json(args.config) if args.config else None,
+        options = read_json(args.config) if args.config else {}
+        if args.smart_depth is not None:
+            options["smartDepth"] = args.smart_depth
+        result = export_psd(args.source, args.output, options,
                             progress=lambda message: print(message, file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False))
         return 2 if args.strict and result["reviewRequired"] else 0

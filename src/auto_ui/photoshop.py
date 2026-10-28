@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import io
 import os
 import tempfile
 from pathlib import Path
 
 from PIL import Image
+from psd_tools import PSDImage
 
 from .exporter import ExportError, _report_html, file_sha256, read_json, safe_file, write_json
+from .resources import ResourceStore
+from .source_tree import SourceContext, map_render
 
 
 def prepare_job(output: str | Path) -> Path:
@@ -20,11 +25,40 @@ def prepare_job(output: str | Path) -> Path:
     source = Path(state["sourcePath"])
     if file_sha256(source) != layout["sourceSha256"]:
         raise ExportError("PSD 在上次导出后已改变，请先重新导出布局。")
-    nodes = [{"id": n["id"], "sourceLayerId": n["sourceLayerId"]} for n in layout["nodes"] if n["asset"]]
-    if any(n["id"].startswith("f_") for n in nodes):
+    image_nodes = [node for node in layout["nodes"] if node["asset"]]
+    if any(n["id"].startswith("f_") or "__f_" in n["id"] for n in image_nodes):
         raise ExportError("Photoshop 原生入口需要所有导出图层具有唯一 PSD ID。")
     native = output / "native-render"
     native.mkdir(exist_ok=True)
+    documents = {(): (None, source)}
+    nodes = []
+    for node in image_nodes:
+        chain = node.get("sourceLayerPath", [node["sourceLayerId"]])
+        document_chain = tuple(chain[:-1])
+        for depth in range(1, len(document_chain) + 1):
+            key = document_chain[:depth]
+            if key in documents:
+                continue
+            parent, parent_path = documents[key[:-1]]
+            if parent is None:
+                parent = PSDImage.open(parent_path)
+                documents[key[:-1]] = (parent, parent_path)
+            layer = next((layer for layer in parent.descendants() if int(layer.layer_id) == key[-1]), None)
+            if layer is None or layer.kind != "smartobject" or layer.smart_object.kind != "data":
+                raise ExportError("原生任务引用的内嵌智能对象不存在。")
+            data = layer.smart_object.data
+            digest = hashlib.sha256(data).hexdigest()
+            inputs = native / "inputs"
+            inputs.mkdir(exist_ok=True)
+            input_path = inputs / ("embedded_" + digest + ".psb")
+            if not input_path.exists() or file_sha256(input_path) != digest:
+                input_path.write_bytes(data)
+            documents[key] = (PSDImage.open(io.BytesIO(data)), input_path)
+        nodes.append({"id": node["id"], "sourceLayerId": chain[-1] if chain else -1,
+                      "sourceDocument": str(documents[document_chain][1]),
+                      "sourceCanvas": node.get("sourceCanvas", [layout["width"], layout["height"]]),
+                      "sourceClipLayerIds": node.get("sourceClipLayerIds", [])})
+    nodes.sort(key=lambda node: node["sourceDocument"])
     plan = {"source": str(source), "destination": str(native), "documentId": layout["documentId"],
             "sourceSha256": layout["sourceSha256"], "sourceBytes": source.stat().st_size,
             "width": layout["width"], "height": layout["height"], "nodes": nodes}
@@ -52,22 +86,30 @@ def finalize_job(output: str | Path) -> dict:
     with tempfile.TemporaryDirectory(prefix=".auto-ui-native-", dir=output.parent) as temp:
         staging = Path(temp)
         (staging / "sprites").mkdir()
+        resources = ResourceStore(staging)
         assembled = Image.new("RGBA", (layout["width"], layout["height"]))
         for node in layout["nodes"]:
             if not node["asset"]:
                 continue
             entry = entries[node["id"]]
             rect = entry["rect"]
-            if any(not isinstance(rect.get(k), int) for k in ("x", "y", "width", "height")) or rect["x"] < 0 or rect["y"] < 0 or rect["width"] <= 0 or rect["height"] <= 0 or rect["x"] + rect["width"] > layout["width"] or rect["y"] + rect["height"] > layout["height"]:
+            canvas = node.get("sourceCanvas", [layout["width"], layout["height"]])
+            if any(not isinstance(rect.get(k), int) for k in ("x", "y", "width", "height")) or rect["x"] < 0 or rect["y"] < 0 or rect["width"] <= 0 or rect["height"] <= 0 or rect["x"] + rect["width"] > canvas[0] or rect["y"] + rect["height"] > canvas[1]:
                 raise ExportError("原生结果矩形无效。")
             with Image.open(safe_file(native, "img_" + node["id"] + ".png")) as image:
                 image = image.convert("RGBA")
                 if image.size != (rect["width"], rect["height"]):
                     raise ExportError("原生切图尺寸与结果不一致。")
-                image.save(safe_file(staging, node["asset"]))
-                assembled.alpha_composite(image, (rect["x"], rect["y"]))
-            node["rect"] = rect
-            node["trimOffset"] = {"x": rect["x"] - node["layoutRect"]["x"], "y": rect["y"] - node["layoutRect"]["y"]}
+                context = SourceContext(None, tuple(node.get("sourceTransform", [1, 1, 0, 0])),
+                                        clip=tuple(node.get("sourceClip", [0, 0, layout["width"], layout["height"]])))
+                image, box = map_render(image, context, (rect["x"], rect["y"], rect["x"] + rect["width"], rect["y"] + rect["height"]))
+                if image is None:
+                    raise ExportError("原生结果映射后没有可见像素。")
+                asset = resources.add(image, node["id"])
+                node["assetId"], node["asset"] = asset["id"], asset["file"]
+                assembled.alpha_composite(image, box[:2])
+            node["rect"] = {"x": box[0], "y": box[1], "width": box[2] - box[0], "height": box[3] - box[1]}
+            node["trimOffset"] = {"x": box[0] - node["layoutRect"]["x"], "y": box[1] - node["layoutRect"]["y"]}
         assembled.save(staging / "reconstructed.png")
         issues = [issue for issue in layout["issues"] if issue["code"] not in ("LAYER_EFFECTS", "ADJUSTMENT_LAYER", "VISUAL_DIFFERENCE")]
         reference_path = output / "reference.png"
@@ -86,9 +128,13 @@ def finalize_job(output: str | Path) -> dict:
                     issues.append({"code": "VISUAL_DIFFERENCE", "severity": "warning", "nodeId": "", "message": f"Photoshop 重组图仍有 {fraction:.2%} 像素超过容差；请检查分组和依赖。"})
         layout["issues"] = issues
         layout["renderBackend"] = "photoshop"
+        layout["assets"] = resources.records()
         layout["reviewRequired"] = any(i["severity"] == "warning" for i in issues)
         report = {"reviewRequired": layout["reviewRequired"], "nodeCount": len(layout["nodes"]),
-                  "spriteCount": len(expected), "comparison": comparison, "issues": issues}
+                  "spriteCount": len(resources.assets), "imageNodeCount": len(expected),
+                  "reusedImageCount": len(expected) - len(resources.assets),
+                  "expandedSmartObjectCount": sum(bool(node.get("smartExpanded")) for node in layout["nodes"]),
+                  "comparison": comparison, "issues": issues}
         write_json(staging / "layout.json", layout)
         write_json(staging / "report.json", report)
         (staging / "report.html").write_text(_report_html(layout, report, reference_path.exists()), encoding="utf-8")

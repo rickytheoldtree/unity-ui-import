@@ -6,7 +6,6 @@ import json
 import os
 import tempfile
 import uuid
-from collections import Counter
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -17,6 +16,8 @@ from psd_tools.api.layers import AdjustmentLayer
 from psd_tools.constants import BlendMode
 
 from . import __version__
+from .resources import ResourceStore
+from .source_tree import SourceTree, SourceNode, SourceContext, map_render
 
 
 class ExportError(ValueError):
@@ -45,6 +46,11 @@ def safe_file(root: Path, relative: str) -> Path:
 def _rect(box) -> dict:
     x, y, right, bottom = [int(v) for v in box]
     return {"x": x, "y": y, "width": max(0, right - x), "height": max(0, bottom - y)}
+
+
+def _geometry(box) -> dict:
+    x, y, right, bottom = [round(float(v), 6) for v in box]
+    return {"x": x, "y": y, "width": max(0, round(right - x, 6)), "height": max(0, round(bottom - y, 6))}
 
 
 def _text(layer) -> dict | None:
@@ -79,8 +85,8 @@ def _effectful(layer) -> bool:
 
 
 def _needs_backdrop(layer) -> bool:
-    return (layer.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH)
-            or bool(layer.clipping) or isinstance(layer, AdjustmentLayer))
+    return (not layer.clipping and (layer.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH)
+                                   or isinstance(layer, AdjustmentLayer)))
 
 
 def export_psd(source: str | Path, output: str | Path, config: dict | None = None,
@@ -99,9 +105,12 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     if source.stat().st_size > 4 * 1024 * 1024 * 1024:
         raise ExportError("源文件超过 4 GB，请按页面拆分。")
     config = config or {}
-    unknown = set(config) - {"schemaVersion", "nodes"}
+    unknown = set(config) - {"schemaVersion", "nodes", "smartDepth"}
     if unknown or config.get("schemaVersion", 1) != 1 or not isinstance(config.get("nodes", {}), dict):
         raise ExportError(f"配置格式不正确或包含未知字段：{sorted(unknown)}")
+    smart_depth = config.get("smartDepth", 1)
+    if type(smart_depth) is not int or not 0 <= smart_depth <= 4:
+        raise ExportError("smartDepth 必须是 0–4 的整数；0 表示保留智能对象整图。")
     state_path = output / ".auto-ui-state.json"
     if output.exists() and any(output.iterdir()) and not state_path.is_file():
         raise ExportError("目标目录已有其他文件。请选择空目录，或已有 Auto UI 导出包目录。")
@@ -125,49 +134,37 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     issues: list[dict] = []
     nodes: list[dict] = []
     raw_layers: list[dict] = []
-    all_layers = list(psd.descendants())
-    counts = Counter(int(layer.layer_id) for layer in all_layers)
-    identities: dict[int, str] = {}
-    source_paths: dict[int, list[str]] = {}
 
     def issue(code, message, node_id="", severity="warning"):
         issues.append({"code": code, "nodeId": node_id, "severity": severity, "message": message})
 
-    def identify(container, ancestry=(), names=()):
-        for ordinal, layer in enumerate(container):
-            chain = (*ancestry, ordinal)
-            raw_id = int(layer.layer_id)
-            node_id = f"l_{raw_id}" if raw_id >= 0 and counts[raw_id] == 1 else "f_" + hashlib.sha256("/".join(map(str, chain)).encode()).hexdigest()[:16]
-            identities[id(layer)] = node_id
-            source_paths[id(layer)] = [*names, layer.name]
-            if node_id.startswith("f_"):
-                issue("UNSTABLE_SOURCE_ID", "图层缺少唯一 PSD ID，已用结构序号生成身份；重排图层可能改变资源名。", node_id)
-            text = _text(layer)
-            raw_layers.append({"id": node_id, "sourceLayerId": raw_id, "sourceName": layer.name,
-                               "sourcePath": source_paths[id(layer)], "kind": layer.kind,
-                               "visible": bool(layer.visible), "opacity": int(layer.opacity) / 255,
-                               "blendMode": layer.blend_mode.name, "clipping": bool(layer.clipping),
-                               "bounds": _rect(layer.bbox), "text": text})
-            if isinstance(layer, AdjustmentLayer):
-                issue("ADJUSTMENT_LAYER", "第三方合成不支持调整图层；需要 Photoshop 烘焙或原生导出。", node_id)
-            if _effectful(layer):
-                issue("LAYER_EFFECTS", "含图层效果，必须检查参考图与重组图；部分效果不被第三方合成支持。", node_id)
-            if layer.kind == "artboard":
-                issue("ARTBOARD", "含画板，首版按整个文档画布导出；建议一页 UI 一份 PSD。", node_id)
-            if layer.is_group():
-                identify(layer, chain, (*names, layer.name))
-
-    identify(psd)
     overrides = config.get("nodes", {})
-    known_ids = set(identities.values()) | {"document"}
+    tree = SourceTree(psd, smart_depth, overrides, issue, notify)
+    known_ids = {item.id for item in tree.raw} | {"document"}
+    for item in tree.raw:
+        layer = item.layer
+        if layer.clipping and item.id in overrides:
+            raise ExportError(f"剪贴层 {item.id} 随基底素材导出，不能独立配置；请修改基底或导出分组。")
+        raw_layers.append({"id": item.id, "sourceLayerId": int(layer.layer_id), "sourceName": layer.name,
+                           "sourcePath": item.names, "sourceLayerPath": item.source_layer_path,
+                           "kind": layer.kind, "visible": bool(layer.visible), "opacity": int(layer.opacity) / 255,
+                           "blendMode": layer.blend_mode.name, "clipping": bool(layer.clipping),
+                           "bounds": _geometry(item.context.map_box(layer.bbox)), "text": _text(layer),
+                           "smartExpanded": item.expanded, "smartFallbackReason": item.smart_reason})
+        if isinstance(layer, AdjustmentLayer):
+            issue("ADJUSTMENT_LAYER", "第三方合成不完整支持调整图层；需要检查效果或使用 Photoshop 原生导出。", item.id)
+        if _effectful(layer):
+            issue("LAYER_EFFECTS", "含图层效果，需要检查参考图与重组图。", item.id)
+        if layer.kind == "artboard":
+            issue("ARTBOARD", "含画板，当前按整个文档画布导出。", item.id)
     if set(overrides) - known_ids:
         raise ExportError(f"配置引用不存在的图层：{sorted(set(overrides) - known_ids)}")
     for node_id, value in overrides.items():
-        if not isinstance(value, dict) or set(value) - {"kind", "merge", "ignore", "name", "text", "border", "anchor"}:
+        if not isinstance(value, dict) or set(value) - {"kind", "merge", "ignore", "name", "text", "border", "anchor", "expand"}:
             raise ExportError(f"节点配置包含未知字段：{node_id}")
         if value.get("kind", "image") not in ("image", "group", "button", "text"):
             raise ExportError(f"不支持的控件类型：{node_id}")
-        for flag in ("merge", "ignore"):
+        for flag in ("merge", "ignore", "expand"):
             if flag in value and not isinstance(value[flag], bool):
                 raise ExportError(f"{node_id}.{flag} 必须是布尔值。")
         if "border" in value and (not isinstance(value["border"], list) or len(value["border"]) != 4 or any(not isinstance(v, (int, float)) or v < 0 for v in value["border"])):
@@ -179,11 +176,14 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
         staging = Path(temp)
         (staging / "sprites").mkdir()
         assembled = Image.new("RGBA", psd.size, (0, 0, 0, 0))
+        resources = ResourceStore(staging)
+        render_cache = {}
         applied_settings = set()
 
-        def emit(layer, parent_id, inherited_visible=True, force_merge=False):
+        def emit(item, parent_id, inherited_visible=True, force_merge=False):
+            layer = item.layer
             is_document = layer is psd
-            node_id = "document" if is_document else identities[id(layer)]
+            node_id = item.id
             settings = overrides.get(node_id, {})
             applied_settings.add(node_id)
             if settings.get("ignore"):
@@ -191,40 +191,49 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             visible = inherited_visible and (is_document or bool(layer.visible))
             if not visible:
                 return
-            group = is_document or layer.is_group()
+            if not is_document and layer.clipping:
+                return
+            group = is_document or layer.is_group() or item.expanded
             merge = force_merge or bool(settings.get("merge"))
             if group and not merge:
-                merge = any(_needs_backdrop(child) for child in layer if child.visible)
-                if not is_document:
+                merge = not item.expanded and any(_needs_backdrop(child.layer) for child in item.children if child.layer.visible)
+                if not is_document and not item.expanded:
                     merge = merge or layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or _effectful(layer)
+                    merge = merge or layer.has_clip_layers()
                 if merge:
                     issue("AUTO_MERGED", "为保留蒙版、透明度或混合依赖，整个分组合并为一张图；原始子层信息另存。", node_id, "info")
             if group and not merge:
                 if not is_document:
                     if settings.get("kind", "group") not in ("group", "button"):
                         raise ExportError(f"分组 {node_id} 需要 kind=group/button，或指定 merge=true。")
-                    node = base_node(layer, node_id, parent_id, settings, "group")
+                    node = base_node(item, parent_id, settings, "group")
                     nodes.append(node)
                     parent_id = node_id
-                for child in layer:
+                for child in item.children:
                     emit(child, parent_id, visible)
                 return
-            if not is_document and layer.clipping:
-                return
             notify(f"渲染 {len(nodes) + 1}: {'文档合并' if is_document else layer.name}")
-            rendered = layer.composite(viewport=viewport, apply_icc=True)
+            cache_key = (id(item.context.document), id(layer))
+            if cache_key not in render_cache:
+                document = item.context.document
+                rendered = layer.composite(viewport=(0, 0, document.width, document.height), apply_icc=True)
+                if rendered is not None:
+                    rendered = rendered.convert("RGBA")
+                    box = rendered.getchannel("A").getbbox()
+                    render_cache[cache_key] = (rendered.crop(box), box) if box else (None, None)
+                else:
+                    render_cache[cache_key] = (None, None)
+            rendered, local_box = render_cache[cache_key]
             if rendered is None:
                 issue("EMPTY_RENDER", "此图层没有可导出的像素。", node_id)
                 return
-            rendered = rendered.convert("RGBA")
-            box = rendered.getchannel("A").getbbox()
-            if not box:
+            cropped, box = map_render(rendered, item.context, local_box)
+            if cropped is None:
                 return
-            cropped = rendered.crop(box)
-            sprite_name = f"sprites/img_{node_id}.png"
-            cropped.save(staging / sprite_name)
-            node = base_node(layer, node_id, parent_id, settings, "image")
-            node["asset"] = sprite_name
+            resource = resources.add(cropped, node_id)
+            node = base_node(item, parent_id, settings, "image")
+            node["asset"] = resource["file"]
+            node["assetId"] = resource["id"]
             node["rect"] = _rect(box)
             node["trimOffset"] = {"x": box[0] - node["layoutRect"]["x"], "y": box[1] - node["layoutRect"]["y"]}
             node["merged"] = bool(group)
@@ -238,10 +247,13 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             if border[0] + border[2] > cropped.width or border[1] + border[3] > cropped.height:
                 raise ExportError(f"{node_id} 的九宫格边距超过切图尺寸。")
 
-        def base_node(layer, node_id, parent_id, settings, default_kind):
+        def base_node(item, parent_id, settings, default_kind):
+            layer, node_id = item.layer, item.id
             document = layer is psd
-            box = viewport if document else layer.bbox
+            box = viewport if document else item.context.map_box(layer.bbox)
             text = None if document else _text(layer)
+            if text:
+                text["fontSize"] *= item.context.transform[1]
             if "text" in settings:
                 if not isinstance(settings["text"], dict):
                     raise ExportError(f"{node_id}.text 必须是对象。")
@@ -249,14 +261,19 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                                    "color": {"r": 1, "g": 1, "b": 1, "a": 1}}), **settings["text"]}
             return {"id": node_id, "parentId": parent_id, "name": str(settings.get("name", node_id)),
                     "sourceName": source.stem if document else layer.name,
-                    "sourcePath": [] if document else source_paths[id(layer)],
+                    "sourcePath": [] if document else item.names,
+                    "sourceLayerPath": [] if document else item.source_layer_path,
+                    "sourceClipLayerIds": [] if document else [int(clip.layer_id) for clip in layer.clip_layers if clip.visible],
+                    "sourceTransform": list(item.context.transform),
+                    "sourceClip": list(item.context.clip),
+                    "sourceCanvas": [item.context.document.width, item.context.document.height],
                     "sourceLayerId": -1 if document else int(layer.layer_id),
                     "kind": settings.get("kind", default_kind), "visible": True,
-                    "rect": _rect(box), "layoutRect": _rect(box), "asset": "", "opacity": 1.0,
+                    "rect": _geometry(box), "layoutRect": _geometry(box), "asset": "", "assetId": "", "opacity": 1.0,
                     "anchor": settings.get("anchor", "topLeft"), "border": settings.get("border", [0, 0, 0, 0]),
-                    "text": text, "merged": False}
+                    "text": text, "merged": False, "smartExpanded": item.expanded}
 
-        emit(psd, "")
+        emit(SourceNode(psd, tree.root_context, "document", [], tree.children), "")
         unapplied = set(overrides) - applied_settings
         if unapplied:
             raise ExportError(f"以下配置节点位于已合并或隐藏的分组中，不能独立控制；请调整导出边界：{sorted(unapplied)}")
@@ -289,12 +306,15 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
         layout = {"schemaVersion": 1, "generator": f"auto-ui/{__version__}", "documentId": document_id,
                   "name": source.stem, "width": psd.width, "height": psd.height, "renderBackend": "psd-tools",
                   "origin": "topLeft", "units": "px", "colorSpace": "sRGB", "drawOrder": "backToFront",
-                  "sourceSha256": file_sha256(source), "nodes": nodes,
+                  "sourceSha256": file_sha256(source), "nodes": nodes, "assets": resources.records(),
                   "reviewRequired": any(item["severity"] == "warning" for item in issues), "issues": issues}
         if (source.stat().st_size, source.stat().st_mtime_ns) != (source_stat.st_size, source_stat.st_mtime_ns):
             raise ExportError("导出期间 PSD 已被修改，请保存后重新导出。")
         report = {"reviewRequired": layout["reviewRequired"], "nodeCount": len(nodes),
-                  "spriteCount": sum(bool(n["asset"]) for n in nodes), "comparison": comparison, "issues": issues}
+                  "spriteCount": len(resources.assets), "imageNodeCount": sum(bool(n["asset"]) for n in nodes),
+                  "reusedImageCount": sum(bool(n["asset"]) for n in nodes) - len(resources.assets),
+                  "expandedSmartObjectCount": sum(bool(node.get("smartExpanded")) for node in nodes),
+                  "comparison": comparison, "issues": issues}
         write_json(staging / "layout.json", layout)
         write_json(staging / "source-layers.json", {"layers": raw_layers})
         write_json(staging / "report.json", report)
@@ -323,13 +343,14 @@ def file_sha256(path: Path) -> str:
 def _report_html(layout, report, has_reference):
     rows = "".join(f"<tr><td>{html.escape(i['code'])}</td><td>{html.escape(i['nodeId'])}</td><td>{html.escape(i['message'])}</td></tr>" for i in report["issues"])
     names = "".join(f"<tr><td>{html.escape(n['id'])}</td><td>{html.escape(n['sourceName'])}</td><td>{html.escape(n['asset'])}</td></tr>" for n in layout["nodes"])
+    gallery = "".join(f'<article><a href="{html.escape(asset["file"], quote=True)}"><img class="thumb" src="{html.escape(asset["file"], quote=True)}"></a><p>{asset["width"]}×{asset["height"]} · {asset["usageCount"]} 个节点引用</p><small>{html.escape(", ".join(asset["nodeIds"]))}</small></article>' for asset in layout.get("assets", []))
     images = ('<figure><figcaption>PSD 缓存参考图</figcaption><img src="reference.png"></figure>' if has_reference else "")
     images += '<figure><figcaption>切图重组结果</figcaption><img src="reconstructed.png"></figure>'
     if report["comparison"]:
         images += '<figure><figcaption>差异放大 4 倍</figcaption><img src="difference.png"></figure>'
     return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>Auto UI · {html.escape(layout['name'])}</title>
-<style>body{{font:15px/1.6 system-ui;margin:32px;background:#161c26;color:#edf2f8}}h1{{font-size:26px}}.images{{display:flex;gap:20px;flex-wrap:wrap}}figure{{margin:0;max-width:32%;min-width:230px}}img{{width:100%;background:repeating-conic-gradient(#394352 0% 25%,#242d3a 0% 50%) 0/20px 20px}}table{{border-collapse:collapse;width:100%;margin:24px 0}}td,th{{text-align:left;border-bottom:1px solid #445;padding:8px}}code{{color:#9ad9ed}}</style>
+<style>body{{font:15px/1.6 system-ui;margin:32px;background:#161c26;color:#edf2f8}}h1{{font-size:26px}}.images{{display:flex;gap:20px;flex-wrap:wrap}}figure{{margin:0;max-width:32%;min-width:230px}}img{{width:100%;background:repeating-conic-gradient(#394352 0% 25%,#242d3a 0% 50%) 0/20px 20px}}table{{border-collapse:collapse;width:100%;margin:24px 0}}td,th{{text-align:left;border-bottom:1px solid #445;padding:8px;overflow-wrap:anywhere}}code{{color:#9ad9ed}}.gallery{{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:16px}}article{{padding:12px;background:#222c3a;border-radius:8px;overflow-wrap:anywhere}}.thumb{{height:130px;object-fit:contain}}small{{color:#b8c9dc}}</style>
 <h1>{html.escape(layout['name'])} · {'需要人工检查' if report['reviewRequired'] else '自动检查通过'}</h1>
-<p>{layout['width']} × {layout['height']} px · {report['spriteCount']} 张切图 · 坐标原点：左上 · 渲染顺序：从后到前</p>
+<p>{layout['width']} × {layout['height']} px · {report.get('imageNodeCount', report['spriteCount'])} 个图片节点 · {report['spriteCount']} 张独立切图 · 复用 {report.get('reusedImageCount', 0)} 次 · 展开 {report.get('expandedSmartObjectCount', 0)} 个智能对象</p>
 <div class="images">{images}</div><h2>检查结果</h2><table><tr><th>项目</th><th>节点</th><th>说明</th></tr>{rows or '<tr><td colspan="3">未发现超过阈值的差异。引擎导入后仍需检查字体与适配。</td></tr>'}</table>
-<h2>原图层与统一资源名</h2><table><tr><th>稳定 ID</th><th>美术原名</th><th>切图路径</th></tr>{names}</table></html>'''
+<h2>独立素材与复用</h2><div class="gallery">{gallery}</div><h2>原图层与统一资源名</h2><table><tr><th>稳定 ID</th><th>美术原名</th><th>切图路径</th></tr>{names}</table></html>'''

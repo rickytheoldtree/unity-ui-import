@@ -13,7 +13,7 @@ public static class RenderValidation
         {
             var repo = Path.GetFullPath(Path.Combine(Application.dataPath, "../../.."));
             Render(Path.Combine(repo, ".work/fixture_export/layout.json"), Path.Combine(repo, "output/unity-fixture.png"));
-            Render(Path.Combine(repo, "output/background_top960/layout.json"), Path.Combine(repo, "output/unity-background.png"));
+            Render(Path.Combine(repo, "output/background_top960_v2/layout.json"), Path.Combine(repo, "output/unity-background-v2.png"));
             Debug.Log("AUTO_UI_RENDER_PASSED");
             EditorApplication.Exit(0);
         }

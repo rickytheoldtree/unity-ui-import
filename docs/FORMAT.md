@@ -26,7 +26,9 @@
 
 ## 节点字段
 
-`id` 是稳定身份。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名；三者不能代替 id 做资源索引。
+`id` 是节点稳定身份。嵌入文档通过智能对象实例 ID 形成命名空间，例如 l_293__l_935；不是把嵌入文档的 layer ID 直接用作全局 ID。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名。
+
+`assets` 是独立图片资源表，包含 id/file/width/height/contentSha256/nodeIds/usageCount。节点通过 `assetId` 和相对路径 `asset` 引用图片；多个节点可共用一个资源。资源身份根据尺寸及规范化 RGBA 字节计算，完全透明像素的 RGB 归零，其他像素不做近似合并。内容改变会产生新资源，不会改变节点 ID。v1 的 img_l_ID 路径仍可由 Unity 导入，但 v0.2 导出使用 img_r_SHA256。
 
 `kind` 为 group/image/button/text。`asset` 是导出目录内相对 PNG 路径，禁止绝对路径、反斜杠与 `..`。图片允许携带原始 `text` 元数据，只有显式 kind=text 才转换为引擎文字。
 
@@ -37,6 +39,8 @@
 `text` 包含 content/font/fontSize/color/alignment，可额外包含 runs、transform 等源元数据。字体用 PostScript 名称引用，由引擎映射实际字体资源；不能假定 Photoshop 字体与引擎字体完全相同。首版 Unity 消费基础单样式，其余信息供后续适配和人工校对。
 
 `merged=true` 表示整个源分组已作为一张图导出，子层只存在于 source-layers.json，不应再次生成渲染节点。
+
+`smartExpanded=true` 表示智能对象转换成布局容器，内部节点随后生成。`sourceLayerPath` 是逐个嵌入文档的智能对象 ID 链加最终层 ID；普通分组不用额外加入链。`sourceTransform` 为 [scaleX,scaleY,translateX,translateY]，将该源文档的坐标映射到主画布。`sourceCanvas` 是源文档尺寸，`sourceClip` 是主画布中的有效裁切区域。`sourceClipLayerIds` 记录原生渲染基底时须一起保留的直接剪贴层。引擎组装已使用烘焙后的全局 rect，不应再次应用 sourceTransform。
 
 ## Unity 映射
 
@@ -50,6 +54,8 @@ anchoredY = -top - child.height/2 + (1-ay)*parent.height
 ```
 
 根父矩形为 [0,0,document.width,document.height]。伸展锚点由四边边距转换，不能直接设置固定 sizeDelta。默认 images 关闭 raycastTarget，仅 Button 的目标 Graphic 响应输入。
+
+Unity 以 PNG 内容摘要索引 SharedSprites 纹理。相同纹理和九宫格设置共用 Sprite；不同九宫格通过单独 Sprite .asset 引用同一 Texture，避免重复 PNG 与导入边距互相覆盖。
 
 ## 后续引擎适配
 

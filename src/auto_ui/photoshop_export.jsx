@@ -34,28 +34,44 @@
         app.preferences.rulerUnits = Units.PIXELS;
         var input = new File(plan.source);
         if (!input.exists || input.length !== plan.sourceBytes) throw new Error("Source PSD has changed. Export the layout again.");
-        for (var d = 0; d < app.documents.length; d++) {
-            try { if (normalize(app.documents[d].fullName.fsName) === normalize(input.fsName)) source = app.documents[d]; } catch (ignored) {}
-        }
-        if (source && !source.saved) throw new Error("Save your PSD changes before exporting.");
-        if (!source) { source = app.open(input); ownsSource = true; }
-        work = source.duplicate("AutoUI Native Export", false);
-        if (ownsSource) { source.close(SaveOptions.DONOTSAVECHANGES); source = null; ownsSource = false; }
         var layers = {}, initialVisibility = {};
-        walk(work, function (layer) { layers[String(layer.id)] = layer; initialVisibility[String(layer.id)] = layer.visible; });
+        var currentPath = null;
         var exported = [];
         for (var n = 0; n < plan.nodes.length; n++) {
             var item = plan.nodes[n];
+            var documentPath = item.sourceDocument || plan.source;
+            if (currentPath !== documentPath) {
+                if (work) { work.close(SaveOptions.DONOTSAVECHANGES); work = null; }
+                source = null;
+                ownsSource = false;
+                var documentFile = new File(documentPath);
+                for (var d = 0; d < app.documents.length; d++) {
+                    try { if (normalize(app.documents[d].fullName.fsName) === normalize(documentFile.fsName)) source = app.documents[d]; } catch (ignored) {}
+                }
+                if (source && !source.saved) throw new Error("Save your PSD changes before exporting.");
+                if (!source) { source = app.open(documentFile); ownsSource = true; }
+                work = source.duplicate("AutoUI Native Export", false);
+                if (ownsSource) { source.close(SaveOptions.DONOTSAVECHANGES); source = null; ownsSource = false; }
+                layers = {}; initialVisibility = {};
+                walk(work, function (layer) { layers[String(layer.id)] = layer; initialVisibility[String(layer.id)] = layer.visible; });
+                currentPath = documentPath;
+            }
             app.activeDocument = work;
             walk(work, function (layer) { layer.visible = initialVisibility[String(layer.id)]; });
-            if (item.id !== "document") {
+            if (item.sourceLayerId >= 0) {
                 var target = layers[String(item.sourceLayerId)];
                 if (!target) throw new Error("Cannot find PSD layer ID: " + item.sourceLayerId);
                 var branch = target;
                 while (branch.parent.typename !== "Application") {
                     var parent = branch.parent;
-                    for (var s = 0; s < parent.layers.length; s++)
-                        if (parent.layers[s].id !== branch.id) parent.layers[s].visible = false;
+                    for (var s = 0; s < parent.layers.length; s++) {
+                        var sibling = parent.layers[s];
+                        var keepClip = false;
+                        if (branch.id === target.id && item.sourceClipLayerIds)
+                            for (var c = 0; c < item.sourceClipLayerIds.length; c++)
+                                if (sibling.id === item.sourceClipLayerIds[c]) keepClip = true;
+                        if (sibling.id !== branch.id && !keepClip) sibling.visible = false;
+                    }
                     branch.visible = true;
                     if (parent.typename === "Document") break;
                     branch = parent;
@@ -68,8 +84,8 @@
             var bounds = raster.activeLayer.bounds;
             var left = Math.max(0, Math.floor(bounds[0].as("px")));
             var top = Math.max(0, Math.floor(bounds[1].as("px")));
-            var right = Math.min(plan.width, Math.ceil(bounds[2].as("px")));
-            var bottom = Math.min(plan.height, Math.ceil(bounds[3].as("px")));
+            var right = Math.min(item.sourceCanvas ? item.sourceCanvas[0] : plan.width, Math.ceil(bounds[2].as("px")));
+            var bottom = Math.min(item.sourceCanvas ? item.sourceCanvas[1] : plan.height, Math.ceil(bounds[3].as("px")));
             if (right <= left || bottom <= top) throw new Error("Empty rendered layer: " + item.id);
             raster.crop([new UnitValue(left, "px"), new UnitValue(top, "px"), new UnitValue(right, "px"), new UnitValue(bottom, "px")]);
             var options = new PNGSaveOptions();
