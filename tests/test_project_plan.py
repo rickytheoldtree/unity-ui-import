@@ -126,6 +126,31 @@ class ProjectPlanTests(unittest.TestCase):
         (self.package / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
         self.assertIn("REUSE_INVALID", {item["code"] for item in self.plan()["issues"] if item["severity"] == "error"})
 
+    def test_prune_deletes_only_unused_registered_files(self):
+        first = self.plan()
+        manifest = {"documentId": self.layout["documentId"], "assets": [],
+                    "prefab": {"path": "Assets/UI/CheckIn/Prefabs/UIPage_Visual.prefab", "guid": "f" * 32}}
+        for number, entry in enumerate(entry for entry in first["assets"] if entry["action"] == "create"):
+            (self.project / entry["path"]).parent.mkdir(parents=True, exist_ok=True)
+            node = next(node for node in self.images if node["id"] == entry["nodeIds"][0])
+            self.place(entry["path"], node, f"{number:032x}")
+            manifest["assets"].append({"path": entry["path"], "guid": f"{number:032x}", "nodeIds": entry["nodeIds"]})
+        stale = "Assets/UI/CheckIn/Sprites/Main/Old.png"
+        Path(self.project / stale).write_bytes((self.package / self.images[0]["asset"]).read_bytes()[:-1] + b"\x00")
+        manifest["assets"].append({"path": stale, "guid": "e" * 32, "nodeIds": ["l_gone"]})
+        prefab = self.project / manifest["prefab"]["path"]
+        prefab.parent.mkdir(parents=True)
+        prefab.write_text("ours", encoding="utf-8")
+        manifest_path = self.project / "Assets/Editor/AutoUI/Manifests/UIPage.json"
+        manifest_path.parent.mkdir(parents=True)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        report = make_plan(self.package, self.project, self.profile, "CheckIn", "UIPage", self.cache)
+        self.assertEqual(report["delete"], [])
+        self.assertIn("ORPHAN", {item["code"] for item in report["issues"]})
+        pruned = make_plan(self.package, self.project, self.profile, "CheckIn", "UIPage", self.cache, prefab=False, prune=True)
+        self.assertIsNone(pruned["prefab"])
+        self.assertEqual(sorted(item["path"] for item in pruned["delete"]), sorted([stale, manifest["prefab"]["path"]]))
+
     def test_photoshop_default_names_are_unclear(self):
         for name in ("图层 32", "图层 587 拷贝 2", "矩形 1 拷贝 7", "2", "Layer 3 copy", "组 3", "图层 589 (1)"):
             self.assertTrue(meaningless_name(name), name)

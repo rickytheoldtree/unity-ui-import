@@ -22,7 +22,7 @@ def main(argv=None):
     export.add_argument("source", type=Path)
     export.add_argument("--output", "-o", required=True, type=Path)
     export.add_argument("--config", type=Path)
-    export.add_argument("--smart-depth", type=int, choices=range(5), help="智能对象展开层数：0 保留整图，默认 1")
+    export.add_argument("--smart-depth", type=int, choices=range(5), help="智能对象展开层数：默认 0，整体导出")
     export.add_argument("--strict", action="store_true", help="需要人工检查时返回退出码 2，导出包仍保留")
     commands.add_parser("gui", help="打开本地桌面界面")
     job = commands.add_parser("photoshop-job", help="生成 Photoshop 原生导出脚本")
@@ -40,6 +40,8 @@ def main(argv=None):
     plan.add_argument("--module", required=True, help="目标模块，例如 CheckIn")
     plan.add_argument("--page", help="页面名，默认取布局名")
     plan.add_argument("--out", type=Path, help="计划文件路径，默认写到包目录 import-plan.json")
+    plan.add_argument("--no-prefab", action="store_true", help="只导入素材，不生成视觉 Prefab（换皮已有界面时使用）")
+    plan.add_argument("--prune", action="store_true", help="删除本页面上次导入、本次不再使用的文件")
     inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
     inspect.add_argument("package", type=Path)
     inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
@@ -98,7 +100,8 @@ def main(argv=None):
             return 0
         if args.command == "plan":
             from .project_plan import make_plan, write_plan
-            result = make_plan(args.package, args.project, args.profile, args.module, args.page)
+            result = make_plan(args.package, args.project, args.profile, args.module, args.page,
+                               prefab=not args.no_prefab, prune=args.prune)
             path = write_plan(result, args.out)
             print(json.dumps({"plan": str(path), **result["summary"]}, ensure_ascii=False))
             return 1 if result["summary"]["errors"] else 0

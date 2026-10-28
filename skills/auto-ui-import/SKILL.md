@@ -96,8 +96,33 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 
 - **生成的视觉 Prefab 属于工具，重新导入会更新它。** 业务部分放在外层面板里：外层面板嵌套视觉 Prefab，不要直接修改视觉 Prefab 内部（改动会在下次导入时被覆盖）。
 - **新界面**：按项目写法建面板预制体和脚本（基类、加载路径映射、按钮绑定、文字本地化），通过 `AutoUiView.Find(id 或唯一名字)` 找到节点。修改预制体用编辑器脚本（`PrefabUtility`）在 batchmode 下完成，不要手写 YAML。
-- **模块已有、正在使用的界面**：先对比新旧结构，写出替换方案（哪些节点对应哪些已有组件、哪些文字要改成可本地化文字、需要改哪些脚本），交给用户确认后再动手。这类界面通常由数据驱动（奖励图标、数量、日期由组件按数据生成），新稿里对应的静态图不要照搬；接入通常是“换皮”：把现有预制体的图片换成导入的素材、按导入的位置调整布局，而不是整体嵌套视觉 Prefab。
-- 被整组合并成一张图的节点（layout.json 里 `merged: true`，常因外发光、投影等效果）里含有图标和文字时，无法拆开复用，在方案里列出，请美术把效果层和内容拆开后重新切图。
+- **模块已有、正在使用的界面**：按下面的“换皮已有界面”做。这类界面通常由数据驱动（奖励图标、数量、日期由组件按数据生成），新稿里对应的静态图不要照搬；接入是把现有预制体的图片换成导入的素材、按设计稿调整布局，而不是整体嵌套视觉 Prefab。
+- 被整组合并成一张图的节点（layout.json 里 `merged: true`，报告里有 `AUTO_MERGED`）通常是导出器为保住分组效果合并的，PSD 本身没有合并。要拆开时见下文“拆开被合并的分组”。
+
+### 换皮已有界面
+
+1. **读现有结构**：
+   ```
+   "<Unity.exe>" -batchmode -projectPath "<项目>" -executeMethod AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine -autoUiPrefab "<面板.prefab>;<组件.prefab>" -autoUiOut "<目录>" -autoUiCanvas <设计宽>x<高> -logFile "<目录>\dump.log"
+   ```
+   每个节点给出画布坐标、锚点和尺寸设置、图片、文字、布局组件参数、嵌套预制体和脚本字段引用。再读组件脚本，弄清哪些由数据驱动。
+2. **逐项对照新稿**，把差异列给用户确认后再动手，例如：去掉的底板、合并的状态图、文案与本地化 key 不同、数据格式与设计稿不同（如 `+500` 与 `x500`）、奖励数量与设计稿示意不同、要删除的旧效果（如旋转光）。能沿用的项目素材（Shared 按钮等）直接沿用，不必问。
+3. **只导入要用的图**：页面配置用 `excludeSubtrees: [<画板根>]` 加 `retainSubtrees: [<要用的节点>]`，只保留静态美术并命名；计划加 `--no-prefab`（不生成视觉 Prefab）和 `--prune`（删除本页面上次导入、本次不用的文件）。
+4. **改预制体**：在项目里写一个临时编辑器脚本（例如 `Assets/Editor/<Page>Reskin.cs`），用 `PrefabUtility.LoadPrefabContents` 修改并保存，batchmode 执行；完成后删除这个脚本，不要留在项目里。
+   - 位置用设计稿坐标换算，保留元素原有的锚点和轴心：`sizeDelta = 目标尺寸/缩放 − (anchorMax−anchorMin)×父尺寸`，`anchoredPosition = 轴心在父节点里的位置 − 按轴心插值的锚点位置`。注意父节点和自身的 `localScale`。
+   - 布局组会覆盖子节点位置：要么调它的参数（间距、单元尺寸、内边距），要么在确认不影响适配后停用。
+   - 状态切换（今日、已领取等）尽量复用脚本已有的字段（如 `goHalo`、`goCollected`），避免改业务代码。
+   - 嵌套预制体：结构改动改在组件预制体本身；变体里不能移动继承来的子节点，可以加组件（如 `LayoutElement.ignoreLayout`）。
+5. **预览**：在同一个临时脚本里实例化面板，按真实配置填入示例状态（奖励图标、今日、已领取），渲染成 PNG，与设计稿逐区域对比后再交给用户。
+
+### 拆开被合并的分组
+
+智能对象默认整体导出：美术把想一起切的内容合并成智能对象来表达“这是一张图”，不要拆开。确实要拆开某个智能对象时，在切图配置给它写 `"expand": true`，同样导出到原目录。
+
+1. 在 `report.json` 的 `AUTO_MERGED` 和 `source-layers.json` 里找出分组和触发原因（分组自身的样式、透明度、蒙版或剪贴层）。
+2. 写切图配置 `{"schemaVersion": 1, "nodes": {"<分组 ID>": {"merge": false, "effectsOn": ["<承载分组轮廓的子层 ID>"]}}}`。分组样式（如外发光）在 Photoshop 里按“当前可见内容的轮廓”计算：`effectsOn` 列出的子层渲染时保留分组样式（例如卡片底框得到外发光），其余子层渲染时临时关掉，避免每个子层各自发光。
+3. **导出到原来的导出目录**（导出包身份跟目录走，换目录会被当成另一个界面），再运行 `AutoUI.exe photoshop-render <导出包>`（需要本机 Photoshop）。
+4. 用 `sheet --nodes` 读图确认拆出来的图正确。剪贴层（如整卡灰色叠加）不会保留，接入时用同形状加颜色重现。
 - 文字目前仍是切图（工具尚未支持文字导出）。需要本地化的文字，按项目写法用文字组件替换对应图片节点，并在汇报里列出替换了哪些。
 
 ## 6. 验证并汇报
@@ -105,8 +130,9 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 1. 让项目编译通过；运行档案 `validators` 以外、与本模块相关的项目检查（如果项目有）。
 2. 渲染导入结果并对比。编辑器关着时运行：
    ```
-   "<Unity.exe>" -batchmode -projectPath "<项目>" -executeMethod AutoUI.Editor.AutoUiPreview.RenderFromCommandLine -autoUiPrefab "<视觉或面板 Prefab>" -autoUiOut "<组装包>\unity-preview.png" -logFile "<组装包>\unity-preview.log"
+   "<Unity.exe>" -batchmode -projectPath "<项目>" -executeMethod AutoUI.Editor.AutoUiPreview.RenderFromCommandLine -autoUiPrefab "<视觉或面板 Prefab>" -autoUiOut "<组装包>\unity-preview.png" -logFile "<组装包>\unity-preview.log" [-autoUiCanvas 1080x1920]
    ```
+   全屏拉伸的面板根节点没有固定尺寸，要用 `-autoUiCanvas` 指定设计画布。
    两张图背景相同，可以直接逐像素比较，也要读图确认没有错位、缺图、颜色异常。图集压缩会带来零散的单像素差异，属于正常；成片的差异要查原因。
 3. 汇报：
    - 导入结果：新建、复用、重命名的素材数量，Prefab 路径；

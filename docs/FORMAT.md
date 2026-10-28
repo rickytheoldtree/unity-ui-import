@@ -40,7 +40,7 @@
 
 `merged=true` 表示整个源分组已作为一张图导出，子层只存在于 source-layers.json，不应再次生成渲染节点。
 
-`nativeReasons` 列出该切图需要 Photoshop 原生渲染的原因：effects/adjustment/blendMode/maskFeather/vectorFill。空列表表示切图只用到 PSD 已存储的像素，psd-tools 结果与 PS 一致，PS 任务会跳过它。没有此字段的旧包全部交给 PS。
+`nativeReasons` 列出该切图需要 Photoshop 原生渲染的原因：effects/adjustment/blendMode/maskFeather/vectorFill/groupEffects（被拆开的上层分组的样式要作用到它）。`hideEffectsOf` 列出渲染该切图时要临时关掉样式的上层分组 layer ID，见切图配置的 `effectsOn`。空列表表示切图只用到 PSD 已存储的像素，psd-tools 结果与 PS 一致，PS 任务会跳过它。没有此字段的旧包全部交给 PS。
 
 `smartExpanded=true` 表示智能对象转换成布局容器，内部节点随后生成。`sourceLayerPath` 是逐个嵌入文档的智能对象 ID 链加最终层 ID；普通分组不用额外加入链。`sourceTransform` 为 [scaleX,scaleY,translateX,translateY]，将该源文档的坐标映射到主画布。`sourceCanvas` 是源文档尺寸，`sourceClip` 是主画布中的有效裁切区域。`sourceClipLayerIds` 记录原生渲染基底时须一起保留的直接剪贴层。引擎组装已使用烘焙后的全局 rect，不应再次应用 sourceTransform。
 

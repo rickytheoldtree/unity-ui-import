@@ -65,7 +65,7 @@ class SmartObjectTests(unittest.TestCase):
             def open_document(value, *args, **kwargs):
                 return document if isinstance(value, Path) else original_open(value, *args, **kwargs)
             with patch.object(PSDImage, "open", side_effect=open_document):
-                report = export_psd(source, root / "export")
+                report = export_psd(source, root / "export", {"smartDepth": 1})
                 layout = json.loads((root / "export/layout.json").read_text(encoding="utf-8"))
                 nodes = {n["id"]: n for n in layout["nodes"]}
                 self.assertEqual(nodes["l_100"]["kind"], "group")
@@ -92,9 +92,13 @@ class SmartObjectTests(unittest.TestCase):
                 finalized = finalize_job(root / "export")
                 self.assertEqual(finalized["comparison"]["differentPixelFraction"], 0)
                 self.assertEqual(finalized["spriteCount"], 2)
-                kept = export_psd(source, root / "kept", {"smartDepth": 0})
+                kept = export_psd(source, root / "kept")
                 self.assertEqual(kept["imageNodeCount"], 3)
                 self.assertEqual(kept["spriteCount"], 2)
+                # Whole by default; a single object can still be opened.
+                one = export_psd(source, root / "one", {"nodes": {"l_100": {"expand": True}}})
+                ids = {n["id"] for n in json.loads((root / "one/layout.json").read_text(encoding="utf-8"))["nodes"] if n["asset"]}
+                self.assertEqual(ids, {"l_10", "l_100__l_1", "l_100__l_2", "l_200"})
 
     def test_scaled_nested_mapping_and_canvas_clip(self):
         context = SourceContext(None, transform=(2, 3, -2, 10), clip=(0, 0, 100, 100))

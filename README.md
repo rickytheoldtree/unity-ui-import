@@ -24,7 +24,7 @@ v0.4.0：PS 默认只渲染 psd-tools 还原不准的切图（七日签到 86 �
 
 ## 智能对象与重复素材
 
-- 默认展开一层内嵌 PSD/PSB 智能对象；桌面界面、CLI `--smart-depth` 或配置 `smartDepth` 可设为 0–4。0 保留整图。
+- 智能对象默认整体导出成一张图：美术想一起切的内容，合并成智能对象即可。需要拆开时，桌面界面高级选项、CLI `--smart-depth` 或配置 `smartDepth`（0–4）按层数展开内嵌 PSD/PSB，也可以只给某个智能对象配 `"expand": true`。
 - 智能对象内部 ID 带命名空间，例如 `l_293__l_935`，避免不同内嵌文档 ID 冲突。内部平移、缩放与透明边偏移映射回主画布。
 - 当前支持正向、轴对齐缩放和平移，以及实际未变形的规则 custom warp 网格。真实变形、旋转、透视、外层蒙版/效果依赖和非 PSD 内容保留整图，并在报告说明原因。链接型智能对象不擅自读取外部路径。
 - 剪贴层随对应基底素材导出，普通分组不会仅因一个剪贴调整层而整体合并。
@@ -70,7 +70,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 | `report.html` / `report.json` | 可视检查与程序检查结果 |
 | `.auto-ui-state.json` | 文档稳定身份与来源；请保留以支持后续更新 |
 
-默认只导出可见图层。文字默认导出图片并附带可读取到的文字元数据，指定 kind=text 后生成引擎文字。有跨层混合、组蒙版等依赖时合并相应局部分组。内嵌 PSD 智能对象默认展开一层；真正已经压平的位图不会自动推断多个按钮。
+默认只导出可见图层。文字默认导出图片并附带可读取到的文字元数据，指定 kind=text 后生成引擎文字。有跨层混合、组蒙版等依赖时合并相应局部分组。智能对象默认整体导出；真正已经压平的位图不会自动推断多个按钮。
 
 ### 命名：不要求美术改名
 
@@ -98,7 +98,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 }
 ```
 
-以上 ID 为示例，必须替换为当前 PSD 的真实 ID。配置支持 `kind`（group/image/button/text）、`merge`、`ignore`、`name`、`text`、`border`、`anchor`、`expand`。可用 `expand=false` 或 `merge=true` 保留指定智能对象。九宫格顺序统一为 **左、上、右、下**；锚点支持 topLeft/topRight/bottomLeft/bottomRight/center/stretch。文字单一样式可以生成 TMP；多样式、变形和字体替换需要人工验收。
+以上 ID 为示例，必须替换为当前 PSD 的真实 ID。配置支持 `kind`（group/image/button/text）、`merge`、`ignore`、`name`、`text`、`border`、`anchor`、`expand`、`effectsOn`。带样式、透明度、蒙版或剪贴层的分组默认整组合成一张图（报告 `AUTO_MERGED`）；设 `"merge": false` 可拆开，分组样式只在 Photoshop 渲染中作用到子层，并按子层自身轮廓计算。`"effectsOn": ["l_…"]` 指定保留分组样式的子层（例如卡片底框得到整卡外发光），其余子层渲染时临时关掉分组样式。拆开后要重新导出到原目录并用 Photoshop 渲染。可用 `expand=false` 或 `merge=true` 保留指定智能对象。九宫格顺序统一为 **左、上、右、下**；锚点支持 topLeft/topRight/bottomLeft/bottomRight/center/stretch。文字单一样式可以生成 TMP；多样式、变形和字体替换需要人工验收。
 
 ### Photoshop 原生渲染（保留复杂效果）
 
@@ -157,6 +157,8 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
    ```powershell
    Unity.exe -batchmode -projectPath 'D:\repo\game' -executeMethod AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan 'D:\art\page_ui\import-plan.json'
    ```
+
+   换皮已有界面时，`plan` 加 `--no-prefab` 只导入素材、不生成视觉 Prefab；加 `--prune` 删除本页面上次导入、本次不再使用的文件（只删登记过且未被修改的文件）。Unity 端另有 `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine`（把现有预制体的层级、位置、布局参数和脚本引用导出成 JSON）和 `AutoUiPreview.RenderFromCommandLine`（全屏面板加 `-autoUiCanvas 1080x1920`），供换皮时对照。
 
    导出包仍有待检查效果时，需加 `-autoUiAcceptReview` 表示已检查。执行前逐项核对计划依据的导出包、档案、登记表和项目素材，任何一项变化都拒绝执行。只修改登记过的文件。结果和项目校验写到 `import-plan.result.json`。
 
