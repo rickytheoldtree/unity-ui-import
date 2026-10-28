@@ -8,6 +8,7 @@ namespace AutoUI
     {
         public string id;
         public string sourceName;
+        public string name;
         public RectTransform target;
     }
 
@@ -24,7 +25,14 @@ namespace AutoUI
         {
             foreach (var binding in bindings)
                 if (binding.id == id) return binding.target;
-            return null;
+            RectTransform named = null;
+            foreach (var binding in bindings)
+            {
+                if (string.IsNullOrEmpty(binding.name) || binding.name != id) continue;
+                if (named != null) return null;
+                named = binding.target;
+            }
+            return named;
         }
 
         public void SetGeneratedData(string id, AutoUiBinding[] elements)

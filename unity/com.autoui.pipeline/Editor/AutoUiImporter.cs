@@ -23,7 +23,7 @@ namespace AutoUI.Editor
             bool acceptReview = false, TMP_FontAsset fallbackFont = null,
             IDictionary<string, TMP_FontAsset> fonts = null)
         {
-            manifestPath = Path.GetFullPath(manifestPath);
+            manifestPath = ResolveManifest(manifestPath);
             var layout = JsonConvert.DeserializeObject<LayoutDocument>(File.ReadAllText(manifestPath));
             var sourceRoot = Path.GetDirectoryName(manifestPath);
             Validate(layout, sourceRoot, acceptReview, fallbackFont, fonts);
@@ -48,6 +48,7 @@ namespace AutoUI.Editor
             try
             {
                 var rootRect = (RectTransform)root.transform;
+                root.name = string.IsNullOrEmpty(layout.name) ? "Visual_" + layout.documentId : layout.name;
                 rootRect.anchorMin = rootRect.anchorMax = new Vector2(0.5f, 0.5f);
                 rootRect.pivot = new Vector2(0.5f, 0.5f);
                 rootRect.sizeDelta = new Vector2(layout.width, layout.height);
@@ -63,7 +64,7 @@ namespace AutoUI.Editor
                     var parent = string.IsNullOrEmpty(node.parentId) ? rootRect : active[node.parentId];
                     if (!previous.TryGetValue(node.id, out var target))
                         target = (RectTransform)new GameObject(node.id, typeof(RectTransform)).transform;
-                    target.name = node.id;
+                    target.name = string.IsNullOrEmpty(node.name) ? node.id : node.name;
                     target.SetParent(parent, false);
                     target.SetAsLastSibling();
                     target.localScale = Vector3.one;
@@ -73,7 +74,7 @@ namespace AutoUI.Editor
                     ApplyComponents(target.gameObject, node, sprites, fallbackFont, fonts);
                     target.gameObject.SetActive(node.visible);
                     active.Add(node.id, target);
-                    bindings.Add(new AutoUiBinding { id = node.id, sourceName = node.sourceName, target = target });
+                    bindings.Add(new AutoUiBinding { id = node.id, name = node.name, sourceName = node.sourceName, target = target });
                 }
                 // 先重建所有父子关系，再移除旧节点，避免误删被移动的子节点。
                 foreach (var pair in previous)
@@ -144,7 +145,7 @@ namespace AutoUI.Editor
                 image.sprite = sprites[node.id];
                 image.type = node.border.Any(v => v > 0) ? Image.Type.Sliced : Image.Type.Simple;
                 image.color = Color.white;
-                image.raycastTarget = false;
+                image.raycastTarget = node.raycastTarget;
                 image.preserveAspect = false;
             }
             if (textNode)
@@ -157,7 +158,7 @@ namespace AutoUI.Editor
                 text.enableAutoSizing = false;
                 text.richText = false;
                 text.margin = Vector4.zero;
-                text.raycastTarget = false;
+                text.raycastTarget = node.raycastTarget;
                 text.alignment = node.text.alignment == "center" ? TextAlignmentOptions.Center :
                     node.text.alignment == "right" ? TextAlignmentOptions.Right : TextAlignmentOptions.Left;
             }
@@ -216,6 +217,13 @@ namespace AutoUI.Editor
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+        public static string ResolveManifest(string path)
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (Directory.Exists(fullPath)) fullPath = Path.Combine(fullPath, "layout.json");
+            if (!File.Exists(fullPath)) throw new FileNotFoundException("导出包缺少 layout.json，请选择导出包目录或布局文件。", fullPath);
+            return fullPath;
+        }
         private static bool IsId(string value) => value != null && SafeId.IsMatch(value);
         private static uint ReadBigEndian(byte[] bytes, int index) =>
             ((uint)bytes[index] << 24) | ((uint)bytes[index + 1] << 16) | ((uint)bytes[index + 2] << 8) | bytes[index + 3];

@@ -29,6 +29,16 @@ def main(argv=None):
     job.add_argument("output", type=Path, help="第一步已有导出包的目录")
     native = commands.add_parser("finalize-photoshop", help="合并 Photoshop 原生导出结果并重新检查效果")
     native.add_argument("output", type=Path)
+    inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
+    inspect.add_argument("package", type=Path)
+    inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
+    compose = commands.add_parser("compose", help="按组件配置生成引擎组装包，无需重新切图")
+    compose.add_argument("package", type=Path)
+    compose.add_argument("--output", "-o", required=True, type=Path)
+    compose.add_argument("--recipe", type=Path)
+    template = commands.add_parser("recipe-template", help="为已有导出包生成组装配置模板")
+    template.add_argument("package", type=Path)
+    template.add_argument("--output", "-o", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command in (None, "gui"):
         from .gui import launch
@@ -36,6 +46,35 @@ def main(argv=None):
         return 0
     logging.basicConfig(level=logging.ERROR)
     try:
+        if args.command == "inspect":
+            from .composition import open_package
+            package = open_package(args.package)
+            data, report = package["layout"], package["report"]
+            summary = {"manifest": str(package["manifest"]), "name": data["name"], "documentId": data["documentId"],
+                       "nodeCount": len(data["nodes"]), "imageNodeCount": sum(bool(n.get("asset")) for n in data["nodes"]),
+                       "buttonCount": sum(n["kind"] == "button" for n in data["nodes"]),
+                       "spriteCount": report.get("spriteCount", len(data.get("assets", []))),
+                       "reviewRequired": bool(data.get("reviewRequired")), "comparison": report.get("comparison")}
+            if args.nodes:
+                summary["nodes"] = [{**{key: node.get(key) for key in ("id", "parentId", "name", "sourceName", "kind", "rect", "assetId")},
+                                     "text": (node.get("text") or {}).get("content")} for node in data["nodes"]]
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "recipe-template":
+            from .composition import recipe_template
+            from .exporter import write_json
+            if args.output.exists():
+                raise ExportError("配置文件已存在，请选择新文件名，避免覆盖手工设置。")
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            write_json(args.output, recipe_template(args.package))
+            print(str(args.output))
+            return 0
+        if args.command == "compose":
+            from .composition import compose_package
+            result = compose_package(args.package, args.output, read_json(args.recipe) if args.recipe else None,
+                                     progress=lambda message: print(message, file=sys.stderr, flush=True))
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
         if args.command == "photoshop-job":
             from .photoshop import prepare_job
             print(prepare_job(args.output))

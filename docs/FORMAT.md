@@ -26,7 +26,7 @@
 
 ## 节点字段
 
-`id` 是节点稳定身份。嵌入文档通过智能对象实例 ID 形成命名空间，例如 l_293__l_935；不是把嵌入文档的 layer ID 直接用作全局 ID。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名。
+`id` 是节点稳定身份。嵌入文档通过智能对象实例 ID 形成命名空间，例如 l_293__l_935；不是把嵌入文档的 layer ID 直接用作全局 ID。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名。Unity 对象显示 name，绑定数据仍保留 id；Find 优先匹配 id，再匹配唯一 name，名字歧义返回 null。
 
 `assets` 是独立图片资源表，包含 id/file/width/height/contentSha256/nodeIds/usageCount。节点通过 `assetId` 和相对路径 `asset` 引用图片；多个节点可共用一个资源。资源身份根据尺寸及规范化 RGBA 字节计算，完全透明像素的 RGB 归零，其他像素不做近似合并。内容改变会产生新资源，不会改变节点 ID。v1 的 img_l_ID 路径仍可由 Unity 导入，但 v0.2 导出使用 img_r_SHA256。
 
@@ -53,7 +53,7 @@ anchoredX = left + child.width/2 - ax*parent.width
 anchoredY = -top - child.height/2 + (1-ay)*parent.height
 ```
 
-根父矩形为 [0,0,document.width,document.height]。伸展锚点由四边边距转换，不能直接设置固定 sizeDelta。默认 images 关闭 raycastTarget，仅 Button 的目标 Graphic 响应输入。
+根父矩形为 [0,0,document.width,document.height]。伸展锚点由四边边距转换，不能直接设置固定 sizeDelta。默认 images 关闭 raycastTarget，仅 Button 的目标 Graphic 响应输入；组装配置可显式设置 `raycastTarget=true`，例如阻挡弹窗背后的点击。
 
 Unity 以 PNG 内容摘要索引 SharedSprites 纹理。相同纹理和九宫格设置共用 Sprite；不同九宫格通过单独 Sprite .asset 引用同一 Texture，避免重复 PNG 与导入边距互相覆盖。
 
@@ -63,3 +63,31 @@ Unity 以 PNG 内容摘要索引 SharedSprites 纹理。相同纹理和九宫格
 - Godot：使用 Control/TextureRect/Label/Button，父子位置用两个全局矩形之差；NinePatchRect 映射 border；以 PackedScene 保存。
 - 引擎适配器分别维护自己的资源索引、GUID/UID 和增量更新策略，不能把 Unity meta 信息写回通用 layout。
 - 以上为适配契约，当前交付只包含 Unity 实现。新增适配器不要求美术重新导出 PSD。
+
+## 组装配置 ui.recipe.json
+
+此配置用于已有导出包，不重新读取 PSD。与第一步切图配置分开，便于快速整理组件和重复导入。
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "checkin",
+  "name": "UICheckIn",
+  "sourceDocumentId": "当前导出包的documentId",
+  "excludeSubtrees": ["l_background"],
+  "retainSubtrees": ["l_dim"],
+  "nodes": {
+    "l_claim": {"name": "ClaimButton", "kind": "button", "fit": true},
+    "l_dim": {"name": "Backdrop", "raycastTarget": true}
+  }
+}
+```
+
+- `id` 是同一源文档下的组装方案身份。衍生 documentId 由源 documentId 和配置 id 确定；只改组件名字或输出路径不会改变身份。
+- `sourceDocumentId` 防止把某页配置误用到另一页。示例节点 ID 必须替换成当前包中的真实 ID。
+- `excludeSubtrees` 排除节点及后代；`retainSubtrees` 让指定子树在被排除的祖先内仍保留，并挂回最近保留祖先。全局坐标不变，保留规则优先。
+- `nodes` 支持 `name/kind/fit/visible/role/raycastTarget`。`role` 为 AI 或后续组件处理保留提示，当前不自动创建 DayItem 等业务组件。
+- `fit=true` 用所有可见子图片的覆盖范围收紧容器，避免 PSD 分组的超大逻辑框变成点击区域。只支持没有自身图片的容器，不裁切 PNG。
+- 修改后的节点名字需唯一。源 id、sourceName/sourcePath 保留；素材继续按精确像素去重。
+- 必须输出到与源包没有父子关系的独立目录；只有带匹配 `.auto-ui-compose.json` 标记的既有输出才可更新。
+- 输出仍是 layout.json v1，另带 ui.recipe.json、组装来源信息和 preview.png。原始 reference.png 仅供回查，report.comparison 为空，report.sourceComparison 保留源包误差；reviewRequired 不因排除背景而自动消失。

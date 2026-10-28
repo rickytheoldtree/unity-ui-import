@@ -2,7 +2,13 @@
 
 本地运行的两阶段工具。第一阶段与引擎无关，第二阶段目前实现 Unity uGUI 导入器。Cocos、Godot 可消费同一份协议，**尚未实现对应引擎的导入器**。
 
-## v0.2：智能对象与重复素材
+## v0.3：用真实界面试用，反馈到工具
+
+以“七日签到”导出包完成了一轮隔离 Unity 导入：原始 148 节点、72 张素材，整理后 105 节点、47 张素材、3 个按钮。新增“打开已有导出包”“组装准备”和上次会话恢复；修改组件名、排除参考背景、指定按钮、收紧点击范围时，无需重读 PSD。Unity 支持拖入包目录、语义名字查找和完整画布预览。
+
+本轮问题、修复与尚未验收项见 [签到试用记录](docs/usability/checkin-trial.md)。这是一份可继续接业务的视觉 Prefab；签到奖励逻辑、可复用 DayItem 和动态文字尚未完成。原始切图仍有视觉差异，不能据此认定原稿还原已验收。
+
+## 智能对象与重复素材
 
 - 默认展开一层内嵌 PSD/PSB 智能对象；桌面界面、CLI `--smart-depth` 或配置 `smartDepth` 可设为 0–4。0 保留整图。
 - 智能对象内部 ID 带命名空间，例如 `l_293__l_935`，避免不同内嵌文档 ID 冲突。内部平移、缩放与透明边偏移映射回主画布。
@@ -29,7 +35,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 ## 第一步：切图和信息
 
-Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。
+v0.3 Windows 分发位置：`dist/v0.3/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
 1. 选择分层 PSD 或 PSB。
 2. 为每份 PSD 选择独立、空的导出目录。再次导出选择同一个目录。
@@ -61,7 +67,7 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 - 若 PSD 缺少或重复 layer ID，退化为 `f_<结构哈希>` 并报告重排风险。
 - 复制/重建图层会产生新身份；另存为另一份 PSD 应使用独立输出目录。
 - 不根据“组 1”“背景”等普通名字猜按钮语义；通过配置指定。
-- 修改 `name` 别名不会改变资源身份。修改图片像素会产生新资源，更新时节点引用自动切换；旧文件保留。Unity 节点通过 `AutoUiView.Find(id)` 查找。
+- 修改 `name` 别名不会改变资源身份。修改图片像素会产生新资源，更新时节点引用自动切换；旧文件保留。Unity 节点通过 `AutoUiView.Find(id)` 或唯一语义名字查找，ID 优先。
 
 ### 节点配置
 
@@ -85,7 +91,7 @@ Windows 分发位置：`dist/AutoUI/AutoUI.exe`。双击打开桌面窗口；必
 
 第三方 PSD 合成对部分图层效果、调整层和字体渲染支持不完整。复杂稿件建议用以下补充入口：
 
-1. 完成普通导出，在窗口点击“生成 Photoshop 原生脚本”。
+1. 完成普通导出，在“可选：PS 高保真”页点击“生成 Photoshop 原生脚本”。
 2. 在安装 Photoshop 的机器上，选择“文件 → 脚本 → 浏览”，运行导出目录中的 `photoshop-export.jsx`。
 3. 任务自动提取需要的内嵌文档到 `native-render/inputs`，脚本按对应文档中的 layer ID 隔离原生渲染，保留基底的剪贴依赖，只操作临时副本。
 4. 回到工具点击“合并 Photoshop 导出结果”，内部坐标重新映射回主画布、重新精确去重，并检查差异。
@@ -103,6 +109,20 @@ AutoUI.exe finalize-photoshop 'D:\art\page_export'
 
 `--strict` 遇到待人工检查项返回退出码 2，导出结果仍保留；解析失败返回 1；普通导出成功返回 0。标准输出为 JSON，进度走标准错误，便于编辑器、CI 或服务调用。
 
+## 已有切图包：整理组件后再导入
+
+打开 EXE →“打开已有导出包”→“组装准备”，选择 `ui.recipe.json` 和独立输出目录，点击“生成引擎组装包”。可以在没有源 PSD 的情况下继续工作。工具记住上次的包、配置和目录；原始切图包不被覆盖。
+
+`examples/checkin.recipe.json` 是本次“七日签到”的具体配置，只能用于对应文档。其他页面先生成自己的模板，再由人或 AI 根据节点信息填写。当前尚无在预览图上点选节点的编辑器，仍需编辑 JSON。
+
+```powershell
+AutoUI.exe inspect 'D:\art\page_export' --nodes
+AutoUI.exe recipe-template 'D:\art\page_export' -o 'D:\art\page.recipe.json'
+AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D:\art\page_ui'
+```
+
+配置可以排除参考背景子树、单独保留遮罩层，并把分组标记为按钮、命名和按可见子图片收紧边界。组装包有独立稳定的文档身份，重复执行同一配置会更新同一份 Prefab。原稿的待检查标记继续保留；有意排除背景后，不再把新画面与含背景的原稿直接计算像素误差。协议详见 [组装配置](docs/FORMAT.md#组装配置-uirecipejson)。
+
 ## 第二步：Unity 组装
 
 支持 Unity 2022.3、uGUI 和 TextMeshPro。已参考 flappy_drop、dragonrescue_3d；不依赖它们的 RicKit、YooAsset、Addressables，不自动绑定业务事件。
@@ -110,25 +130,27 @@ AutoUI.exe finalize-photoshop 'D:\art\page_export'
 1. Unity → Window → Package Manager → `+` → Add package from disk。
 2. 选择本仓库或分发文件夹内的 `unity/com.autoui.pipeline/package.json`。
 3. 打开 Tools → Auto UI → 第二步：组装 UI。
-4. 选择导出包中的 `layout.json`；若需要动态文字，选择项目 TMP 字体。
+4. 选择 `layout.json`，也可把导出包或组装包目录拖入窗口；若需要动态文字，选择项目 TMP 字体。
 5. 查看效果报告。有待检查项时，需要在窗口明确确认后才能导入。
 6. 点击“生成 / 更新视觉 Prefab”，再放入预览 Canvas 查看。
 
 结果位于 `Assets/AutoUI/Generated/<documentId>/Visual.prefab`，共享 PNG 与 Sprite 变体位于 `Assets/AutoUI/Generated/SharedSprites`。节点身份与图片身份分开，改美术名字不会改变相同素材的 Sprite GUID 和原有节点 local file ID。更新时修改原 Prefab 内容；移除的源节点从 Prefab 移除，旧资源暂时保留。图片变成可展开智能对象时，原节点保留为容器，原 Image 组件被内部子节点代替。
 
-生成 Prefab 由工具管理。将现有 RicKit 面板和业务脚本放在外层 Prefab，再嵌套 Visual。按钮只生成 Button 组件，不猜测业务回调。实际屏幕适配仍需要显式锚点和布局配置；预览 Canvas 使用 PSD 画布作为参考分辨率，接入两个游戏时再按其 1080×1920 Canvas 规则验收。
+生成 Prefab 由工具管理。将现有 RicKit 面板和业务脚本放在外层 Prefab，再嵌套 Visual。按钮只生成 Button 组件，不猜测业务回调。实际屏幕适配仍需要显式锚点和布局配置；预览 Canvas 使用 PSD 画布作为参考分辨率并完整显示画布，缺少 EventSystem 时自动创建。接入两个游戏时，再按其 1080×1920 Canvas 规则验收。
 
 ```csharp
 var button = visual.GetComponent<AutoUiView>().Find("l_20").GetComponent<UnityEngine.UI.Button>();
 button.onClick.AddListener(OnLogin);
+// 配置了唯一 name 时，也可使用 Find("ClaimButton")。
 ```
 
 ## 验证记录
 
-- Python：17 项关键验证通过，新增智能对象命名空间、二层嵌套坐标、缩放裁切、规则变形判断、精确资源去重、嵌入文档原生任务及本地坐标回填。
+- Python：23 项关键验证通过，覆盖智能对象命名空间、嵌套坐标、缩放裁切、精确资源去重、原生结果回填，以及无源 PSD 组装、背景保留策略、点击边界和输出保护。
 - Unity 2022.3.62f2 隔离项目：实际编译、生成 Prefab、坐标转换、九宫格边距转换、Button、Sprite GUID 和 Prefab local file ID 稳定性、待检查结果拦截和路径检查通过。
 - Unity GPU 实际渲染与切图重组结果比较：测试页逐像素一致；真实 UI 页无像素超过 3/255 容差，最大通道差 1/255。
 - EXE CLI 已独立执行导出。桌面窗口的自动视觉检查因 Computer Use 辅助进程启动失败而未完成。
+- 七日签到：Unity 实际生成 105 节点、47 张纹理、3 个按钮；GraphicRaycaster 命中各自按钮，触发 3 个独立回调；产品预览入口在横向 GameView 下仍能显示三个按钮。Unity GPU 结果与组装预览的最大通道差为 1/255，无像素超过 3/255。源切图与 PSD 参考图仍有约 19.43% 像素超过 3/255，原稿效果待验收；没有接入游戏签到业务。
 - 项目火山 PSB：6 张切图，重组差异在容差内。
 - 用户提供的“最终版-背景-顶部高960.psd”：约 769 MB、1920×1920；v0.2 展开智能对象后导出 88 个资源、144 节点。**约 5.00% 像素超过 3/255 容差，仍受第三方特效/调整层/变换渲染限制，未通过原稿视觉验收。** 已成功生成 Unity 视觉 Prefab；Unity 渲染与切图重组一致。
 - 该 PSD 外层没有独立文字层，但三个 HUD 智能对象内存在独立文字和组件。现已读取内部结构，保留原始文字元数据，并默认导出为图片。
@@ -141,7 +163,7 @@ python -m venv .venv
 $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
-powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.3
 ```
 
 打包采用目录分发，避免科学计算依赖每次启动解压。构建依赖固定在 requirements-build.txt，当前完整环境记录在 requirements-lock.txt。原始 PSD、测试生成物、EXE、Unity 验证工程均不提交 Git。没有配置远程仓库或上传源文件。

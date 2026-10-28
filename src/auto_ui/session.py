@@ -1,0 +1,23 @@
+import json
+import os
+from pathlib import Path
+
+
+def session_path() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "AutoUI/session.json"
+
+
+def load_session(path: Path | None = None) -> dict:
+    try:
+        data = json.loads((path or session_path()).read_text(encoding="utf-8"))
+        return {key: value for key, value in data.items() if key in ("package", "recipe", "preparedOutput") and isinstance(value, str)} if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_session(data: dict, path: Path | None = None):
+    target = path or session_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, target)

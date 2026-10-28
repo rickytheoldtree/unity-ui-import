@@ -28,6 +28,7 @@ namespace AutoUI.Editor
         public string sourceName;
         public string kind;
         public bool visible;
+        public bool raycastTarget;
         public LayoutRect rect;
         public LayoutRect layoutRect;
         public string asset;
