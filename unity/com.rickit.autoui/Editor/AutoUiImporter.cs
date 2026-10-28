@@ -1,12 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
-using Newtonsoft.Json;
 using TMPro;
 using UnityEditor;
 using UnityEngine;
@@ -15,44 +12,26 @@ using Object = UnityEngine.Object;
 
 namespace AutoUI.Editor
 {
+    // Builds the visual prefab of a layout. Generated prefabs carry no Auto UI component: which object belongs to which
+    // node is kept in the page manifest, so re-import finds the same objects and their references survive.
     public static class AutoUiImporter
     {
         private static readonly Regex SafeId = new Regex("^[a-zA-Z0-9_-]{1,80}$");
 
-        public static GameObject Import(string manifestPath, string outputRoot = "Assets/AutoUI/Generated",
-            bool acceptReview = false, TMP_FontAsset fallbackFont = null,
-            IDictionary<string, TMP_FontAsset> fonts = null)
-        {
-            manifestPath = ResolveManifest(manifestPath);
-            var layout = JsonConvert.DeserializeObject<LayoutDocument>(File.ReadAllText(manifestPath));
-            var sourceRoot = Path.GetDirectoryName(manifestPath);
-            Validate(layout, sourceRoot, acceptReview, fallbackFont, fonts);
-            outputRoot = outputRoot.Replace('\\', '/').TrimEnd('/');
-            var assetsRoot = Path.GetFullPath(Application.dataPath) + Path.DirectorySeparatorChar;
-            var destinationRoot = Path.GetFullPath(outputRoot);
-            if (!outputRoot.StartsWith("Assets/", StringComparison.Ordinal) ||
-                !destinationRoot.StartsWith(assetsRoot, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("输出目录必须位于项目的 Assets 内。");
-            var folder = outputRoot + "/" + layout.documentId;
-            var prefabPath = folder + "/Visual.prefab";
-            EnsureFolder(folder);
-            var sprites = ImportSprites(layout, sourceRoot, outputRoot + "/SharedSprites");
-            return SavePrefab(layout, prefabPath, sprites, fallbackFont, fonts);
-        }
-
-        // Builds or updates the visual prefab; existing nodes keep their objects so references survive re-import.
+        // previousPaths: node ID → object path under the root, as registered when the prefab was last written
+        // (null for a new prefab). nodePaths receives the paths to register now.
         internal static GameObject SavePrefab(LayoutDocument layout, string prefabPath, IDictionary<string, Sprite> sprites,
+            IDictionary<string, string> previousPaths, IDictionary<string, string> nodePaths,
             TMP_FontAsset fallbackFont = null, IDictionary<string, TMP_FontAsset> fonts = null)
         {
             var existing = AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath);
             if (File.Exists(prefabPath) && existing == null)
                 throw new InvalidOperationException("输出位置存在非 Prefab 文件。");
-            if (existing != null && (existing.GetComponent<AutoUiView>() == null ||
-                                     existing.GetComponent<AutoUiView>().DocumentId != layout.documentId))
-                throw new InvalidOperationException("拒绝覆盖不属于此导出包的 Prefab。");
+            if (existing != null && previousPaths == null)
+                throw new InvalidOperationException("拒绝覆盖未登记的 Prefab：" + prefabPath);
             EnsureFolder(Path.GetDirectoryName(prefabPath).Replace('\\', '/'));
             var root = existing != null ? PrefabUtility.LoadPrefabContents(prefabPath) :
-                new GameObject("Visual_" + layout.documentId, typeof(RectTransform), typeof(AutoUiView));
+                new GameObject("Visual_" + layout.documentId, typeof(RectTransform));
             try
             {
                 var rootRect = (RectTransform)root.transform;
@@ -61,11 +40,12 @@ namespace AutoUI.Editor
                 rootRect.pivot = new Vector2(0.5f, 0.5f);
                 rootRect.sizeDelta = new Vector2(layout.width, layout.height);
                 rootRect.anchoredPosition = Vector2.zero;
-                var view = root.GetComponent<AutoUiView>();
-                var previous = view.Bindings.Where(x => x.target != null).ToDictionary(x => x.id, x => x.target);
+                // Resolve every registered path before anything moves.
+                var previous = new Dictionary<string, RectTransform>();
+                foreach (var pair in previousPaths ?? new Dictionary<string, string>())
+                    if (root.transform.Find(pair.Value) is RectTransform found) previous[pair.Key] = found;
                 var active = new Dictionary<string, RectTransform>();
                 var nodeMap = layout.nodes.ToDictionary(x => x.id);
-                var bindings = new List<AutoUiBinding>();
                 var canvasRect = new LayoutRect { width = layout.width, height = layout.height };
                 foreach (var node in layout.nodes)
                 {
@@ -82,7 +62,6 @@ namespace AutoUI.Editor
                     ApplyComponents(target.gameObject, node, sprites, fallbackFont, fonts);
                     target.gameObject.SetActive(node.visible);
                     active.Add(node.id, target);
-                    bindings.Add(new AutoUiBinding { id = node.id, name = node.name, sourceName = node.sourceName, target = target });
                 }
                 // 先重建所有父子关系，再移除旧节点，避免误删被移动的子节点。
                 foreach (var pair in previous)
@@ -102,7 +81,7 @@ namespace AutoUI.Editor
                     }
                     button.transition = Selectable.Transition.None;
                 }
-                view.SetGeneratedData(layout.documentId, bindings.ToArray());
+                foreach (var pair in active) nodePaths[pair.Key] = PathFrom(root.transform, pair.Value);
                 var saved = PrefabUtility.SaveAsPrefabAsset(root, prefabPath, out var success);
                 if (!success) throw new IOException("保存视觉 Prefab 失败。");
                 Debug.Log($"AUTO_UI_IMPORTED: {layout.nodes.Length} nodes → {prefabPath}");
@@ -113,6 +92,13 @@ namespace AutoUI.Editor
                 if (existing != null) PrefabUtility.UnloadPrefabContents(root);
                 else Object.DestroyImmediate(root);
             }
+        }
+
+        private static string PathFrom(Transform root, Transform target)
+        {
+            var path = target.name;
+            for (var parent = target.parent; parent != null && parent != root; parent = parent.parent) path = parent.name + "/" + path;
+            return path;
         }
 
         public static void SetGeometry(RectTransform target, LayoutRect rect, LayoutRect parent, string anchor)
@@ -225,13 +211,6 @@ namespace AutoUI.Editor
         }
 
         private static bool Finite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
-        public static string ResolveManifest(string path)
-        {
-            var fullPath = Path.GetFullPath(path);
-            if (Directory.Exists(fullPath)) fullPath = Path.Combine(fullPath, "layout.json");
-            if (!File.Exists(fullPath)) throw new FileNotFoundException("导出包缺少 layout.json，请选择导出包目录或布局文件。", fullPath);
-            return fullPath;
-        }
         private static bool IsId(string value) => value != null && SafeId.IsMatch(value);
         private static uint ReadBigEndian(byte[] bytes, int index) =>
             ((uint)bytes[index] << 24) | ((uint)bytes[index + 1] << 16) | ((uint)bytes[index + 2] << 8) | bytes[index + 3];
@@ -244,75 +223,6 @@ namespace AutoUI.Editor
             var result = Path.GetFullPath(Path.Combine(root, relative));
             if (!result.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("切图路径超出导出包。");
-            return result;
-        }
-
-        private static Dictionary<string, Sprite> ImportSprites(LayoutDocument layout, string sourceRoot, string folder)
-        {
-            EnsureFolder(folder);
-            var result = new Dictionary<string, Sprite>();
-            var imported = new Dictionary<string, Sprite>();
-            var textures = new Dictionary<string, Sprite>();
-            foreach (var node in layout.nodes.Where(x => !string.IsNullOrEmpty(x.asset)))
-            {
-                var source = ResolveAsset(sourceRoot, node.asset);
-                var sourceBytes = File.ReadAllBytes(source);
-                var pngHash = Hash(sourceBytes);
-                var border = string.Join(",", node.border.Select(value => value.ToString("R", CultureInfo.InvariantCulture)));
-                // 同图同边距共享 Sprite；不同边距的 Sprite 变体引用同一底层纹理。
-                var key = Hash(Encoding.UTF8.GetBytes(pngHash + ":" + border));
-                if (imported.TryGetValue(key, out var shared))
-                {
-                    result.Add(node.id, shared);
-                    continue;
-                }
-                var destination = folder + "/img_" + pngHash + ".png";
-                if (!textures.TryGetValue(pngHash, out var baseSprite))
-                {
-                    if (!File.Exists(destination) || Hash(File.ReadAllBytes(destination)) != pngHash)
-                        File.WriteAllBytes(destination, sourceBytes);
-                    AssetDatabase.ImportAsset(destination, ImportAssetOptions.ForceSynchronousImport);
-                    var importer = (TextureImporter)AssetImporter.GetAtPath(destination);
-                    importer.textureType = TextureImporterType.Sprite;
-                    importer.spriteImportMode = SpriteImportMode.Single;
-                    importer.spritePixelsPerUnit = 100;
-                    importer.spritePivot = new Vector2(0.5f, 0.5f);
-                    importer.spriteBorder = Vector4.zero;
-                    importer.mipmapEnabled = false;
-                    importer.isReadable = false;
-                    importer.alphaIsTransparency = true;
-                    importer.npotScale = TextureImporterNPOTScale.None;
-                    importer.sRGBTexture = true;
-                    importer.textureCompression = TextureImporterCompression.Uncompressed;
-                    importer.maxTextureSize = Mathf.Clamp(Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Max(node.rect.width, node.rect.height))), 32, 16384);
-                    importer.wrapMode = TextureWrapMode.Clamp;
-                    var settings = new TextureImporterSettings();
-                    importer.ReadTextureSettings(settings);
-                    settings.spriteMeshType = SpriteMeshType.FullRect;
-                    importer.SetTextureSettings(settings);
-                    importer.SaveAndReimport();
-                    baseSprite = AssetDatabase.LoadAssetAtPath<Sprite>(destination);
-                    textures.Add(pngHash, baseSprite);
-                }
-                var sprite = baseSprite;
-                if (node.border.Any(value => value > 0))
-                {
-                    var variantPath = folder + "/spr_" + key + ".asset";
-                    var expectedBorder = new Vector4(node.border[0], node.border[3], node.border[2], node.border[1]);
-                    sprite = AssetDatabase.LoadAssetAtPath<Sprite>(variantPath);
-                    if (sprite == null)
-                    {
-                        sprite = Sprite.Create(baseSprite.texture, baseSprite.rect, new Vector2(0.5f, 0.5f),
-                            100, 0, SpriteMeshType.FullRect, expectedBorder, false);
-                        sprite.name = "spr_" + key;
-                        AssetDatabase.CreateAsset(sprite, variantPath);
-                    }
-                    else if (sprite.texture != baseSprite.texture || sprite.border != expectedBorder)
-                        throw new InvalidDataException("已存在的 Sprite 变体与资源不匹配：" + variantPath);
-                }
-                imported.Add(key, sprite);
-                result.Add(node.id, sprite);
-            }
             return result;
         }
 

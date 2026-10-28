@@ -20,6 +20,8 @@
 
 v0.3.1 新增 Windows「一键 PS 渲染并合并」：通过本机 COM 接口自动启动/连接 PS、执行脚本和回填。自动选择 32/64 位接口，无需安装额外 Python 包。安装修复后，Photoshop CC 2018（64 位）已实际自动启动并完成小样本原生渲染及回填，像素对比完全一致；大文档效果和耗时仍需单独验收。详见 [PS 自动调用记录](docs/usability/photoshop-automation.md)。
 
+v0.6.0：Unity 端改为只含编辑器工具的 OpenUPM 包 `com.rickit.autoui`，去掉运行时组件；生成的 Prefab 不再依赖 Auto UI，节点对应关系记在页面登记表。切图时可直接用 Photoshop 渲染效果。
+
 v0.5.0：桌面窗口改为“切图 → 检查还原 → 交给 AI”三步，切图之后由 `auto-ui-import` skill 完成整理、导入、接入和验证。智能对象默认整体导出（美术合并成智能对象即表示一起切）。新增切图配置 `merge: false`/`effectsOn` 拆开带样式的分组，导入计划 `--no-prefab`/`--prune`，Unity 端预制体导出和预览。用这些能力把 flappy_drop 的签到面板换成七日签到新稿，项目自带的 62 项签到验证通过，记录见 [flappy_drop 导入试用](docs/usability/flappy-drop-import.md)。
 
 v0.4.0：PS 默认只渲染 psd-tools 还原不准的切图（七日签到 86 张中的 57 张，55 秒；原先每张主文档切图约 30 秒），结果与全部交给 PS 逐像素一致。新增按项目档案生成导入计划（`plan` 命令）和 Unity 按计划导入，已在 flappy_drop 隔离副本中验证；文字和组件化尚未实现，见 [项目适配设计](docs/ADAPTER_DESIGN.md)。
@@ -51,7 +53,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 ## 第一步：切图和信息
 
-当前 Windows 分发位置：`dist/v0.5.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
+当前 Windows 分发位置：`dist/v0.6.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
 1. 选择分层 PSD 或 PSB。输出目录默认是 PSD 旁的 `<名字>_autoui`；每份 PSD 用独立目录，再次导出选同一个目录。
 2. 点击「开始切图」。智能对象展开层数和切图配置在「高级选项」里。
@@ -82,7 +84,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 - 若 PSD 缺少或重复 layer ID，退化为 `f_<结构哈希>` 并报告重排风险。
 - 复制/重建图层会产生新身份；另存为另一份 PSD 应使用独立输出目录。
 - 不根据“组 1”“背景”等普通名字猜按钮语义；通过配置指定。
-- 修改 `name` 别名不会改变资源身份。修改图片像素会产生新资源，更新时节点引用自动切换；旧文件保留。Unity 节点通过 `AutoUiView.Find(id)` 或唯一语义名字查找，ID 优先。
+- 修改 `name` 别名不会改变资源身份。修改图片像素会产生新资源，更新时节点引用自动切换；旧文件保留。Unity 中节点 ID 与视觉 Prefab 对象的对应关系记在页面登记表，重新导入时据此找回原对象。
 
 ### 节点配置
 
@@ -197,32 +199,42 @@ AI 自己完成：读导出包和参考图、写页面配置并起名、生成�
 - 修改 skill 后：改仓库里的源文件，然后用仓库脚本重新安装，不必重新打包：
 
   ```powershell
-  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.5.0/AutoUI/AutoUI.exe
+  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.6.0/AutoUI/AutoUI.exe
   ```
 
-- 工具或 Unity 包有改动时要升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.autoui.pipeline/package.json`）。项目里嵌入的 Unity 包是一份拷贝，skill 通过比较版本号提醒替换；版本号不变，项目里的旧包不会被发现。
+- 工具或 Unity 包有改动时要升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.rickit.autoui/package.json`），并发布 Unity 包。skill 比较项目 manifest 里的包版本和 `tool.json` 的版本来提醒升级。
 - 安装脚本必须保存为带 BOM 的 UTF-8：Windows PowerShell 5.1 会把不带 BOM 的中文脚本按本地编码读取而解析失败。
 
-## 第二步：Unity 组装
+## Unity 包：com.rickit.autoui
 
-支持 Unity 2022.3、uGUI 和 TextMeshPro。已参考 flappy_drop、dragonrescue_3d；不依赖它们的 RicKit、YooAsset、Addressables，不自动绑定业务事件。
+Unity 端的工具是一个**只含编辑器代码**的包，从 OpenUPM 安装，源码在本仓库 `unity/com.rickit.autoui/`。生成的 Prefab 只含 uGUI 组件，不依赖这个包，游戏包里没有 Auto UI 的代码。
 
-1. Unity → Window → Package Manager → `+` → Add package from disk。
-2. 选择本仓库或分发文件夹内的 `unity/com.autoui.pipeline/package.json`。
-3. 打开 Tools → Auto UI → 第二步：组装 UI。
-4. 选择 `layout.json`，也可把导出包或组装包目录拖入窗口；若需要动态文字，选择项目 TMP 字体。
-5. 查看效果报告。有待检查项时，需要在窗口明确确认后才能导入。
-6. 点击“生成 / 更新视觉 Prefab”，再放入预览 Canvas 查看。
-
-结果位于 `Assets/AutoUI/Generated/<documentId>/Visual.prefab`，共享 PNG 与 Sprite 变体位于 `Assets/AutoUI/Generated/SharedSprites`。节点身份与图片身份分开，改美术名字不会改变相同素材的 Sprite GUID 和原有节点 local file ID。更新时修改原 Prefab 内容；移除的源节点从 Prefab 移除，旧资源暂时保留。图片变成可展开智能对象时，原节点保留为容器，原 Image 组件被内部子节点代替。
-
-生成 Prefab 由工具管理。将现有 RicKit 面板和业务脚本放在外层 Prefab，再嵌套 Visual。按钮只生成 Button 组件，不猜测业务回调。实际屏幕适配仍需要显式锚点和布局配置；预览 Canvas 使用 PSD 画布作为参考分辨率并完整显示画布，缺少 EventSystem 时自动创建。接入两个游戏时，再按其 1080×1920 Canvas 规则验收。
-
-```csharp
-var button = visual.GetComponent<AutoUiView>().Find("l_20").GetComponent<UnityEngine.UI.Button>();
-button.onClick.AddListener(OnLogin);
-// 配置了唯一 name 时，也可使用 Find("ClaimButton")。
+```json
+"scopedRegistries": [
+  { "name": "package.openupm.com", "url": "https://package.openupm.com", "scopes": ["com.rickit.autoui"] }
+],
+"dependencies": { "com.rickit.autoui": "0.6.0" }
 ```
+
+项目第一次接入时，AI 会按 skill 提出这两处改动并请你确认；包版本与 `AutoUI.exe` 一致，工具升级后 AI 会提醒改版本号。
+
+| 工具 | 作用 |
+| --- | --- |
+| `AutoUiPlanImporter`（命令行，或菜单 **Tools → Auto UI → 执行导入计划…**） | 执行导入计划：核对输入哈希，写入、复用、改名、删除素材，生成或更新视觉 Prefab，更新页面登记表，运行项目工具与校验 |
+| `AutoUiPrefabDump` | 把现有预制体的层级、画布坐标、锚点与尺寸、布局参数、图片、文字和脚本引用导出成 JSON，换皮时对照 |
+| `AutoUiPreview` | 在不透明背景上渲染 Prefab，与设计稿对比 |
+
+视觉 Prefab 的节点与对象对应关系记在页面登记表的 `nodes`（节点 ID → 对象路径）。重新导入按它找回原对象：fileID 和其他预制体对它的引用不变，改名的节点原地改名。业务脚本放在外层面板，用序列化字段引用节点，不需要运行时查找。
+
+0.5 及以前的版本以 `Packages/com.autoui.pipeline` 嵌入项目，并在 Prefab 上挂 `AutoUiView`。迁移方法见包的 [CHANGELOG](unity/com.rickit.autoui/CHANGELOG.md)。
+
+### 发布
+
+源码在本仓库维护；公开仓库 `rickytheoldtree/com.rickit.autoui` 按 RicKit 包的惯例，包放在 `Assets/RicKit/AutoUI/`。发布步骤：
+
+1. 升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.rickit.autoui/package.json` 三处一致），写 CHANGELOG。
+2. 运行 `tools/sync_unity_package.ps1 -Repo <公开仓库路径>`，把包同步到公开仓库的 `Assets/RicKit/AutoUI/`。
+3. 在公开仓库提交，提交信息以 `v<版本>` 开头，推送到 `main`。GitHub Action 把包目录拆到 `upm` 分支并打 tag，OpenUPM 据此发布。
 
 ## 验证记录
 
@@ -243,9 +255,12 @@ python -m venv .venv
 $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
-powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.5.0
-powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.5.0/AutoUI/AutoUI.exe
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.6.0
+powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.6.0/AutoUI/AutoUI.exe
+.venv\Scripts\python tools/validate_unity.py <任一 Unity 2022.3 项目的 Library/PackageCache>
 ```
+
+最后一行是 Unity 回归：在临时 Unity 工程里按计划导入、重新导入、改名、跨页面复用并渲染，检查 fileID、GUID、九宫格和渲染结果。
 
 最后一行把仓库里的 skill 安装到当前用户，见 [AI skill：auto-ui-import](#ai-skillauto-ui-import)。
 

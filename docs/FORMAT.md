@@ -26,7 +26,7 @@
 
 ## 节点字段
 
-`id` 是节点稳定身份。嵌入文档通过智能对象实例 ID 形成命名空间，例如 l_293__l_935；不是把嵌入文档的 layer ID 直接用作全局 ID。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名。Unity 对象显示 name，绑定数据仍保留 id；Find 优先匹配 id，再匹配唯一 name，名字歧义返回 null。
+`id` 是节点稳定身份。嵌入文档通过智能对象实例 ID 形成命名空间，例如 l_293__l_935；不是把嵌入文档的 layer ID 直接用作全局 ID。`name` 是可选语义别名，`sourceName`/`sourcePath` 保留美术命名。Unity 对象显示 name；节点 id 与对象的对应关系记在项目里的页面登记表（`nodes`：id → 视觉 Prefab 内的对象路径），重新导入据此找回原对象。
 
 `assets` 是独立图片资源表，包含 id/file/width/height/contentSha256/nodeIds/usageCount。节点通过 `assetId` 和相对路径 `asset` 引用图片；多个节点可共用一个资源。资源身份根据尺寸及规范化 RGBA 字节计算，完全透明像素的 RGB 归零，其他像素不做近似合并。内容改变会产生新资源，不会改变节点 ID。v1 的 img_l_ID 路径仍可由 Unity 导入，但 v0.2 导出使用 img_r_SHA256。
 

@@ -34,9 +34,11 @@ Unity 项目：<目录，可省略，默认当前工作目录>
 1. 找到工具。读本 skill 目录下的 `tool.json`，取得 `exe`（AutoUI.exe）和 `unityPackage`（Unity 包目录）。环境变量 `AUTO_UI_EXE` 优先。运行 `"<exe>" --version` 确认可用；下文用 `AutoUI.exe` 代指它。
 2. 确认导出包：`AutoUI.exe inspect <导出包> --nodes`。报错就停下来告诉用户。
 3. 确认 Unity 项目根目录（包含 `Assets`、`ProjectSettings`）。读 `ProjectSettings/ProjectVersion.txt` 得到 Unity 版本，编辑器一般在 `C:\Program Files\Unity\Hub\Editor\<版本>\Editor\Unity.exe`。
-4. 找档案：在 `Assets` 下搜索 `autoui.profile.json`。找 Unity 包：优先看嵌入包 `Packages/com.autoui.pipeline/package.json`，其次看 `Packages/manifest.json` 里的 `com.autoui.pipeline` 条目。
-   - **两者都在**：比较项目里包的版本和 `tool.json` 的 `version`。项目里的更旧时，告诉用户并提议用 `unityPackage` 目录整体替换嵌入包（保留 `.meta`），确认后再替换。然后继续。
-   - **缺任何一个**：这是首次接入。按 [reference/profile.md](reference/profile.md) 阅读项目的资源规范、图集与压缩工具、UI 框架，起草档案。Unity 包用嵌入方式：把 `unityPackage` 目录复制到 `Packages/com.autoui.pipeline`，随项目提交，团队成员不依赖本机路径（生成的 Prefab 挂有包里的组件，缺包会丢脚本）。把档案草稿和嵌入包的做法给用户看，确认后再写入项目。
+4. 找档案：在 `Assets` 下搜索 `autoui.profile.json`。找 Unity 包：`Packages/manifest.json` 的 `dependencies` 里应有 `com.rickit.autoui`（从 OpenUPM 安装），`scopedRegistries` 里 `package.openupm.com` 的 `scopes` 应包含 `com.rickit.autoui`。包只含编辑器工具，生成的 Prefab 不依赖它。
+   - **两者都在**：比较 manifest 里的版本和 `tool.json` 的 `version`。项目里的更旧时，告诉用户并提议改版本号，确认后再改。然后继续。
+   - **项目里有旧的嵌入包 `Packages/com.autoui.pipeline`**：这是 0.5 及以前的做法。提议迁移：删除该目录，按下一条加 OpenUPM 依赖；如果有 Prefab 挂着旧的 `AutoUiView` 组件，先去掉它（否则会变成丢失的脚本），再把该页面重新导入一次，让登记表记下节点路径。确认后再做。
+   - **缺任何一个**：这是首次接入。按 [reference/profile.md](reference/profile.md) 阅读项目的资源规范、图集与压缩工具、UI 框架，起草档案；在 manifest 里加 `"com.rickit.autoui": "<tool.json 的 version>"`，并在 `package.openupm.com` 的 scopes 里加 `com.rickit.autoui`（没有这个源就新建，格式见包的 README）。把档案草稿和 manifest 改动给用户看，确认后再写入项目。
+   - 该版本还没在 OpenUPM 上（Unity 解析包失败）时，可以临时用 `"file:<tool.json 的 unityPackage>"` 测试，但这是本机路径，不能提交；测完改回版本号。
 
 ## 1. 读懂界面
 
@@ -95,7 +97,7 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 先读档案的 `integration` 部分和其中提到的项目文档，再看本模块已有的面板预制体和脚本。
 
 - **生成的视觉 Prefab 属于工具，重新导入会更新它。** 业务部分放在外层面板里：外层面板嵌套视觉 Prefab，不要直接修改视觉 Prefab 内部（改动会在下次导入时被覆盖）。
-- **新界面**：按项目写法建面板预制体和脚本（基类、加载路径映射、按钮绑定、文字本地化），通过 `AutoUiView.Find(id 或唯一名字)` 找到节点。修改预制体用编辑器脚本（`PrefabUtility`）在 batchmode 下完成，不要手写 YAML。
+- **新界面**：按项目写法建面板预制体和脚本（基类、加载路径映射、按钮绑定、文字本地化）。脚本用序列化字段引用节点：编辑器脚本按页面登记表的 `nodes`（节点 ID → 视觉 Prefab 里的对象路径）找到对象后赋值。修改预制体用编辑器脚本（`PrefabUtility`）在 batchmode 下完成，不要手写 YAML，也不要改动视觉 Prefab 的层级（重新导入靠这些路径找回对象）。
 - **模块已有、正在使用的界面**：按下面的“换皮已有界面”做。这类界面通常由数据驱动（奖励图标、数量、日期由组件按数据生成），新稿里对应的静态图不要照搬；接入是把现有预制体的图片换成导入的素材、按设计稿调整布局，而不是整体嵌套视觉 Prefab。
 - 被整组合并成一张图的节点（layout.json 里 `merged: true`，报告里有 `AUTO_MERGED`）通常是导出器为保住分组效果合并的，PSD 本身没有合并。要拆开时见下文“拆开被合并的分组”。
 
