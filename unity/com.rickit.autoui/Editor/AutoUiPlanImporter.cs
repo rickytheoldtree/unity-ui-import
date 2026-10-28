@@ -121,10 +121,19 @@ namespace AutoUI.Editor
                     registered.Add(new JObject { ["path"] = path, ["guid"] = AssetDatabase.AssetPathToGUID(path),
                         ["contentSha256"] = asset["contentSha256"], ["nodeIds"] = asset["nodeIds"] });
             }
-            if (!string.IsNullOrEmpty(prefabPath)) AutoUiImporter.SavePrefab(layout, prefabPath, sprites);
+            var previousManifest = File.Exists(manifestPath) ? JObject.Parse(File.ReadAllText(manifestPath)) : new JObject();
+            var nodePaths = new Dictionary<string, string>();
+            if (!string.IsNullOrEmpty(prefabPath))
+            {
+                var registeredPrefab = previousManifest["prefab"] as JObject;
+                var previousPaths = registeredPrefab?.Value<string>("path") == prefabPath
+                    ? ((previousManifest["nodes"] as JObject)?.ToObject<Dictionary<string, string>>() ?? new Dictionary<string, string>())
+                    : null;
+                AutoUiImporter.SavePrefab(layout, prefabPath, sprites, previousPaths, nodePaths);
+            }
             foreach (var deletion in deletions)
                 Require(AssetDatabase.DeleteAsset(deletion.Value<string>("path")), "删除失败：" + deletion.Value<string>("path"));
-            WriteManifest(plan, manifestPath, prefabPath, registered);
+            WriteManifest(plan, manifestPath, prefabPath, registered, nodePaths);
             AssetDatabase.SaveAssets();
 
             var result = new JObject { ["planId"] = plan["planId"], ["prefab"] = prefabPath, ["deleted"] = deletions.Length, ["ok"] = true };
@@ -234,7 +243,8 @@ namespace AutoUI.Editor
             return sprite;
         }
 
-        private static void WriteManifest(JObject plan, string manifestPath, string prefabPath, List<JObject> registered)
+        private static void WriteManifest(JObject plan, string manifestPath, string prefabPath, List<JObject> registered,
+            IDictionary<string, string> nodePaths)
         {
             var previous = File.Exists(manifestPath) ? JObject.Parse(File.ReadAllText(manifestPath)) : new JObject();
             var paths = new HashSet<string>(registered.Select(entry => entry.Value<string>("path")));
@@ -249,7 +259,9 @@ namespace AutoUI.Editor
                 ["documentId"] = plan["documentId"],
                 ["planId"] = plan["planId"],
                 ["prefab"] = string.IsNullOrEmpty(prefabPath) ? null : new JObject { ["path"] = prefabPath, ["guid"] = AssetDatabase.AssetPathToGUID(prefabPath) },
-                ["assets"] = new JArray(registered.Concat(unused))
+                ["assets"] = new JArray(registered.Concat(unused)),
+                // Node ID → object path in the prefab; re-import uses it to keep the same objects.
+                ["nodes"] = JObject.FromObject(nodePaths)
             };
             AutoUiImporter.EnsureFolder(Path.GetDirectoryName(manifestPath).Replace('\\', '/'));
             File.WriteAllText(manifestPath, manifest.ToString(Formatting.Indented));

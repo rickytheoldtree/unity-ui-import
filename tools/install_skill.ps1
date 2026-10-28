@@ -10,8 +10,8 @@ if (!$Exe) {
 }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 $source = Join-Path $root 'skills\auto-ui-import'
-$unity = Join-Path (Split-Path -Parent $Exe) 'unity\com.autoui.pipeline'
-if (!(Test-Path -LiteralPath $unity)) { $unity = Join-Path $root 'unity\com.autoui.pipeline' }
+$unity = Join-Path (Split-Path -Parent $Exe) 'unity\com.rickit.autoui'
+if (!(Test-Path -LiteralPath $unity)) { $unity = Join-Path $root 'unity\com.rickit.autoui' }
 $version = (& $Exe --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or !$version) { throw "无法运行 $Exe" }
 $destination = Join-Path $env:USERPROFILE '.claude\skills\auto-ui-import'

@@ -1,7 +1,7 @@
 {
   "name": "AutoUI.Editor",
   "rootNamespace": "AutoUI.Editor",
-  "references": ["AutoUI.Runtime", "Unity.ugui", "Unity.TextMeshPro"],
+  "references": ["Unity.ugui", "Unity.TextMeshPro"],
   "includePlatforms": ["Editor"],
   "autoReferenced": true
 }
