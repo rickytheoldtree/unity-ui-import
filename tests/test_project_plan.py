@@ -151,6 +151,43 @@ class ProjectPlanTests(unittest.TestCase):
         self.assertIsNone(pruned["prefab"])
         self.assertEqual(sorted(item["path"] for item in pruned["delete"]), sorted([stale, manifest["prefab"]["path"]]))
 
+    def test_adopting_another_package_keeps_shared_files_and_lists_old_ones(self):
+        first = self.plan()
+        kept = next(entry for entry in first["assets"] if entry["action"] == "create")
+        (self.project / kept["path"]).parent.mkdir(parents=True, exist_ok=True)
+        self.place(kept["path"], next(node for node in self.images if node["id"] == kept["nodeIds"][0]), "a" * 32)
+        old = "Assets/UI/CheckIn/Sprites/Main/OldOnly.png"
+        (self.project / old).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.project / old).write_bytes((self.package / self.images[0]["asset"]).read_bytes()[:-1] + b"\x00")
+        # The old package's node IDs overlap this one's but name other layers.
+        manifest = {"documentId": "0" * 32, "assets": [
+            {"path": kept["path"], "guid": "a" * 32, "nodeIds": ["l_old"]},
+            {"path": old, "guid": "e" * 32, "nodeIds": [self.images[1]["id"]]}],
+            "prefab": {"path": "Assets/UI/CheckIn/Prefabs/UIPage_Visual.prefab", "guid": "f" * 32}}
+        manifest_path = self.project / "Assets/Editor/AutoUI/Manifests/UIPage.json"
+        manifest_path.parent.mkdir(parents=True)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        errors = lambda plan: {item["code"] for item in plan["issues"] if item["severity"] == "error"}
+        self.assertIn("MANIFEST_OTHER_DOCUMENT", errors(self.plan()))
+        self.assertIn("ADOPT_PREFAB", errors(make_plan(self.package, self.project, self.profile, "CheckIn", "UIPage",
+                                                       self.cache, adopt=True)))
+        adopted = make_plan(self.package, self.project, self.profile, "CheckIn", "UIPage", self.cache,
+                            prefab=False, prune=True, adopt=True)
+        self.assertEqual(adopted["summary"]["errors"], 0)
+        actions = {entry["path"]: entry["action"] for entry in adopted["assets"]}
+        self.assertEqual(actions[kept["path"]], "keep")
+        self.assertNotIn(old, actions)
+        self.assertEqual(adopted["delete"], [])
+        self.assertIn(old, {item["path"] for item in adopted["issues"] if item["code"] == "ORPHAN"})
+
+    def test_collected_single_folder_is_reported_without_large_images(self):
+        profile = json.loads(json.dumps(PROFILE))
+        profile["placement"]["collectedFolders"].append("Assets/UI/{module}/Sprites")
+        profile["placement"]["singleMinArea"] = 10 ** 9
+        self.profile.write_text(json.dumps(profile), encoding="utf-8")
+        plan = self.plan()
+        self.assertIn("SINGLE_IN_ATLAS", {item["code"] for item in plan["issues"]})
+
     def test_photoshop_default_names_are_unclear(self):
         for name in ("图层 32", "图层 587 拷贝 2", "矩形 1 拷贝 7", "2", "Layer 3 copy", "组 3", "图层 589 (1)"):
             self.assertTrue(meaningless_name(name), name)

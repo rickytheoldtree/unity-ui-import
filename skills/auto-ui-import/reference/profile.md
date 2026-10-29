@@ -47,7 +47,7 @@
 | `library.reuse` | 像素完全一致时直接复用的范围（通常是 Shared 和本模块） |
 | `library.report` | 只报告、不复用的范围（其他模块），用于发现应移到 Shared 的重复素材 |
 | `placement.atlas` / `single` | 小图和大图（面积 ≥ `singleMinArea`）的目标目录 |
-| `placement.collectedFolders` | 会被图集收集的目录，用于检查新素材会不会进图集 |
+| `placement.collectedFolders` | 会被图集收集的目录，用于检查新素材会不会进图集。从项目的图集定义逐个抄出，不要凭目录结构推测；`single` 不能落在其中 |
 | `prefab` | 工具生成的视觉 Prefab 位置；不要和项目自己的面板预制体同名 |
 | `manifest` | 页面登记表位置，记录工具生成的文件，放在不进运行包的 Editor 目录 |
 | `postImport` / `validators` | 导入后依次调用的静态方法全名；`validators` 抛异常即视为失败 |
