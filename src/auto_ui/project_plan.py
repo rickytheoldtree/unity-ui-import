@@ -129,9 +129,10 @@ def _file_name(name: str) -> str:
 
 def make_plan(package: str | Path, project: str | Path, profile_path: str | Path, module: str,
               page: str | None = None, cache_file: Path | None = None, prefab: bool = True,
-              prune: bool = False) -> dict:
+              prune: bool = False, adopt: bool = False) -> dict:
     """prefab=False imports sprites only, e.g. to reskin an existing panel; prune deletes files this page
-    imported before and no longer uses (only registered files, and only if unchanged since they were written)."""
+    imported before and no longer uses (only registered files, and only if unchanged since they were written).
+    adopt takes over a manifest written for another package of the same page, e.g. a revised PSD."""
     package, project = Path(package).resolve(), Path(project).resolve()
     profile_path = Path(profile_path).resolve()
     if not (project / "Assets").is_dir() or not (project / "ProjectSettings").is_dir():
@@ -168,8 +169,14 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     manifest_file = project / manifest_path
     manifest = read_json(manifest_file) if manifest_file.is_file() else {"assets": []}
     owned = {entry["path"]: entry for entry in manifest.get("assets", [])}
-    if manifest.get("documentId") not in (None, layout["documentId"]):
-        issue("error", "MANIFEST_OTHER_DOCUMENT", "该页面的登记表属于另一份导出包；请确认页面名，避免覆盖其他界面。", path=manifest_path)
+    # Node IDs in an adopted manifest belong to the old package and say nothing about this one.
+    adopting = manifest.get("documentId") not in (None, layout["documentId"])
+    if adopting and not adopt:
+        issue("error", "MANIFEST_OTHER_DOCUMENT", "该页面的登记表属于另一份导出包；请确认页面名，避免覆盖其他界面。确认是同一页面的新稿时加 --adopt-manifest 接管。", path=manifest_path)
+    elif adopting:
+        issue("info", "MANIFEST_ADOPTED", "接管另一份导出包的登记表：相同像素的素材保持登记，旧稿独有的素材列为 ORPHAN。", path=manifest_path)
+        if prefab and manifest.get("prefab"):
+            issue("error", "ADOPT_PREFAB", "旧视觉 Prefab 按旧稿节点生成，不能由新稿接管；换皮请加 --no-prefab，否则请换页面名。", path=manifest["prefab"].get("path", ""))
     if prefab and (project / prefab_path).exists() and (manifest.get("prefab") or {}).get("path") != prefab_path:
         issue("error", "PREFAB_CONFLICT", "目标位置已有未登记的 Prefab，拒绝覆盖。", path=prefab_path)
 
@@ -258,7 +265,7 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
                         and bin(int(candidate["perceptualHash"], 16) ^ int(fingerprint, 16)).count("1") <= NEAR_DISTANCE):
                     issue("info", "NEAR_MATCH", "项目中有外观接近的素材，可在页面配置中决定是否改为复用。", node_ids, path)
         # Content changed for nodes that already own a file: update that file so its GUID survives.
-        previous = next((path for path, owned_entry in owned.items()
+        previous = None if adopting else next((path for path, owned_entry in owned.items()
                          if path not in used_owned and set(owned_entry.get("nodeIds", [])) & set(node_ids)
                          and path not in planned_paths), None)
         folder = single_folder if record["width"] * record["height"] >= single_area else atlas_folder
@@ -280,7 +287,8 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
               [node for entry in created_small for node in entry["nodeIds"]], atlas_folder)
     large = [entry for entry in assets if entry["action"] in ("create", "update") and entry["atlas"]
              and entry["width"] * entry["height"] >= single_area]
-    if large:
+    # A collected single folder is a profile mistake even before this page has a large image.
+    if large or any(_inside(single_folder, folder) for folder in collected):
         issue("warning", "SINGLE_IN_ATLAS", f"大图目标目录 {single_folder} 会被图集收集，整屏背景与大面板将进入图集；请在档案中为该模块指定不被收集的单图目录。",
               [node for entry in large for node in entry["nodeIds"]], single_folder)
     deletions = []
@@ -292,7 +300,10 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     for path, entry in unused:
         if not (project / path).is_file():
             continue
-        if prune:
+        if adopting:
+            # The old design's files may still be referenced by the panel; deleting them needs a look first.
+            issue("info", "ORPHAN", "旧稿登记、本次不再使用的文件；确认面板不再引用后，下次生成计划时用 --prune 删除。", path=path)
+        elif prune:
             deletions.append({"path": path, "guid": entry.get("guid", ""), "projectFileSha256": file_sha256(project / path)})
         else:
             issue("info", "ORPHAN", "上次导入生成的文件本次不再使用；用 --prune 生成删除计划，或确认后手动处理。", entry.get("nodeIds", []), path)

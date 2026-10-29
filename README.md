@@ -162,7 +162,7 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
    Unity.exe -batchmode -projectPath 'D:\repo\game' -executeMethod AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan 'D:\art\page_ui\import-plan.json'
    ```
 
-   换皮已有界面时，`plan` 加 `--no-prefab` 只导入素材、不生成视觉 Prefab；加 `--prune` 删除本页面上次导入、本次不再使用的文件（只删登记过且未被修改的文件）。Unity 端另有 `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine`（把现有预制体的层级、位置、布局参数和脚本引用导出成 JSON）和 `AutoUiPreview.RenderFromCommandLine`（全屏面板加 `-autoUiCanvas 1080x1920`），供换皮时对照。
+   换皮已有界面时，`plan` 加 `--no-prefab` 只导入素材、不生成视觉 Prefab；加 `--prune` 删除本页面上次导入、本次不再使用的文件（只删登记过且未被修改的文件）。设计稿换了新 PSD 时，加 `--adopt-manifest` 接管该页面旧导出包的登记表：像素相同的素材保持登记，旧稿独有的素材先列为 `ORPHAN`，确认后再 `--prune`。Unity 端另有 `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine`（把现有预制体的层级、位置、布局参数和脚本引用导出成 JSON）和 `AutoUiPreview.RenderFromCommandLine`（全屏面板加 `-autoUiCanvas 1080x1920`），供换皮时对照。
 
    导出包仍有待检查效果时，需加 `-autoUiAcceptReview` 表示已检查。执行前逐项核对计划依据的导出包、档案、登记表和项目素材，任何一项变化都拒绝执行。只修改登记过的文件。结果和项目校验写到 `import-plan.result.json`。
 

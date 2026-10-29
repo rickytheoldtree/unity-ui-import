@@ -42,6 +42,7 @@ def main(argv=None):
     plan.add_argument("--out", type=Path, help="计划文件路径，默认写到包目录 import-plan.json")
     plan.add_argument("--no-prefab", action="store_true", help="只导入素材，不生成视觉 Prefab（换皮已有界面时使用）")
     plan.add_argument("--prune", action="store_true", help="删除本页面上次导入、本次不再使用的文件")
+    plan.add_argument("--adopt-manifest", action="store_true", help="接管同一页面旧导出包的登记表（设计稿换了新 PSD 时使用）")
     inspect = commands.add_parser("inspect", help="打开并检查已有导出包，无需源 PSD")
     inspect.add_argument("package", type=Path)
     inspect.add_argument("--nodes", action="store_true", help="附带供 AI 整理组件的精简节点列表")
@@ -101,7 +102,7 @@ def main(argv=None):
         if args.command == "plan":
             from .project_plan import make_plan, write_plan
             result = make_plan(args.package, args.project, args.profile, args.module, args.page,
-                               prefab=not args.no_prefab, prune=args.prune)
+                               prefab=not args.no_prefab, prune=args.prune, adopt=args.adopt_manifest)
             path = write_plan(result, args.out)
             print(json.dumps({"plan": str(path), **result["summary"]}, ensure_ascii=False))
             return 1 if result["summary"]["errors"] else 0

@@ -39,12 +39,14 @@ Unity 项目：<目录，可省略，默认当前工作目录>
    - **项目里有旧的嵌入包 `Packages/com.autoui.pipeline`**：这是 0.5 及以前的做法。提议迁移：删除该目录，按下一条加 OpenUPM 依赖；如果有 Prefab 挂着旧的 `AutoUiView` 组件，先去掉它（否则会变成丢失的脚本），再把该页面重新导入一次，让登记表记下节点路径。确认后再做。
    - **缺任何一个**：这是首次接入。按 [reference/profile.md](reference/profile.md) 阅读项目的资源规范、图集与压缩工具、UI 框架，起草档案；在 manifest 里加 `"com.rickit.autoui": "<tool.json 的 version>"`，并在 `package.openupm.com` 的 scopes 里加 `com.rickit.autoui`（没有这个源就新建，格式见包的 README）。把档案草稿和 manifest 改动给用户看，确认后再写入项目。
    - 该版本还没在 OpenUPM 上（Unity 解析包失败）时，可以临时用 `"file:<tool.json 的 unityPackage>"` 测试，但这是本机路径，不能提交；测完改回版本号。
+   - 改 manifest 只做最小改动：依赖里插入一行、scopes 末尾追加一项，不要重排已有条目。
+5. 核对档案的 `placement.collectedFolders` 与项目实际的图集定义（图集构建工具、`.spriteatlas`）一致：档案是手抄的，项目改过图集后可能没跟着改。不一致时告诉用户并提议更新档案。
 
 ## 1. 读懂界面
 
 1. `inspect --nodes` 的结果是完整节点树：`id`、`parentId`、`sourceName`（美术图层名）、`kind`、`rect`、`assetId`。
 2. 看图：读导出包里的 `reference.png`（PSD 合成图）。要看一批节点，用 `AutoUI.exe sheet <导出包> -o <临时目录>\sheet.png [--unnamed | --nodes id,id]` 生成带节点 ID 的拼图，一次读完；单张切图在 `sprites/` 下，按 `assetId` 对应。
-3. 读 `report.json`：`reviewRequired` 和 `comparison`（或组装包的 `sourceComparison`）。用户已在窗口里确认过还原效果；差异明显大时仍要在汇报里提一句。
+3. 读 `report.json`：`reviewRequired` 和 `comparison`（或组装包的 `sourceComparison`）。用户已在窗口里确认过还原效果；差异明显大时仍要在汇报里提一句。这个比例针对整份 PSD，组装包排除了部分节点时，裁出保留节点的区域看源导出包的 `difference.png`，判断差异是否落在要用的图上。
 4. 找出：参考背景（游戏画面、底部菜单等不属于本界面的部分）、遮罩、可点击元素、重复结构（如 DAY 1–7）、文字图层（按钮文字、数字、标题）。
 5. 确定模块名和页面名：指令给了就用；没给就按项目已有模块和命名习惯判断（例如签到 → 模块 `CheckIn`，页面 `UICheckIn`），并在汇报里说明。
 
@@ -71,10 +73,12 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 | `NAME_UNCLEAR` | 回到页面配置给节点起名，重新组装和生成计划 |
 | `NEAR_MATCH` | 把导出的图和项目素材并排读图比较。尺寸相同、肉眼看不出区别（只差渲染舍入）时，在页面配置给该节点加 `"reuse": "<项目素材路径>"` 并重新组装，计划会改为复用；内容不同就是误报，忽略。拿不准时问用户。在汇报里列出按配置复用了哪些 |
 | `CROSS_SCOPE_DUPLICATE` | 其他模块已有同样的图。如实列出；移到 Shared 是项目改动，问用户 |
-| `ATLAS_FOLDER_UNDEFINED` / `SINGLE_IN_ATLAS` | 图集规划问题。先看是不是整屏纯色遮罩这类图（读像素：只有一种颜色）：是就在配置里排除它，接入时用纯色 Image 代替；否则说明影响，改图集定义前问用户 |
+| `ATLAS_FOLDER_UNDEFINED` / `SINGLE_IN_ATLAS` | 图集规划问题。`SINGLE_IN_ATLAS` 不带节点时是档案本身的冲突（大图目录在图集收集范围内），告诉用户，提议改档案或图集定义。带节点时先看是不是整屏纯色遮罩这类图（读像素：只有一种颜色）：是就在配置里排除它，接入时用纯色 Image 代替；否则说明影响，改图集定义前问用户 |
 | `BORDER_*` | 九宫格冲突，检查页面配置的 `border` |
 | `REVIEW_REQUIRED` | 用户已确认过效果时可接受，导入时加 `-autoUiAcceptReview` |
 | `ORPHAN` | 上次导入的素材本次不再使用；列给用户，不要自行删除 |
+| `MANIFEST_OTHER_DOCUMENT` | 该页面的登记表来自另一份导出包。先确认页面名没写错；确认是同一页面的新稿（例如设计改版）后加 `--adopt-manifest`：像素相同的素材保持登记，旧稿独有的素材列为 `ORPHAN`，本次不会删除。汇报里列出登记的变化 |
+| `ADOPT_PREFAB` | 旧视觉 Prefab 不能由新稿接管。换皮用 `--no-prefab`；要生成新的视觉 Prefab 就换页面名，问用户 |
 | `REUSE_INVALID` | `reuse` 指向的素材不存在、尺寸不同或不是单张 Sprite，改正配置 |
 | 任何 `error` | 必须解决，否则 Unity 会拒绝执行 |
 
@@ -113,9 +117,14 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 4. **改预制体**：在项目里写一个临时编辑器脚本（例如 `Assets/Editor/<Page>Reskin.cs`），用 `PrefabUtility.LoadPrefabContents` 修改并保存，batchmode 执行；完成后删除这个脚本，不要留在项目里。
    - 位置用设计稿坐标换算，保留元素原有的锚点和轴心：`sizeDelta = 目标尺寸/缩放 − (anchorMax−anchorMin)×父尺寸`，`anchoredPosition = 轴心在父节点里的位置 − 按轴心插值的锚点位置`。注意父节点和自身的 `localScale`。
    - 布局组会覆盖子节点位置：要么调它的参数（间距、单元尺寸、内边距），要么在确认不影响适配后停用。
-   - 状态切换（今日、已领取等）尽量复用脚本已有的字段（如 `goHalo`、`goCollected`），避免改业务代码。
+   - 状态切换（今日、已领取等）尽量复用脚本已有的字段（如 `goHalo`、`goCollected`），避免改业务代码。但新稿把状态做成**换底图**（层级在奖励和文字之下）时，已有的显隐字段通常不够，要给组件加 Sprite 字段按状态切换：这是业务代码改动，在第 2 步的对照清单里列出，征得同意后再做，不要先说“不用改代码”。
    - 嵌套预制体：结构改动改在组件预制体本身；变体里不能移动继承来的子节点，可以加组件（如 `LayoutElement.ignoreLayout`）。
-5. **预览**：在同一个临时脚本里实例化面板，按真实配置填入示例状态（奖励图标、今日、已领取），渲染成 PNG，与设计稿逐区域对比后再交给用户。
+   - 删掉组件预制体里的节点后，检查变体里指向它们的失效覆盖并清掉。`PrefabUtility.RemoveUnusedOverrides` 在 Unity 2022.3 不存在，改用：
+     ```csharp
+     var mods = PrefabUtility.GetPropertyModifications(root);
+     PrefabUtility.SetPropertyModifications(root, mods.Where(m => m.target != null).ToArray());
+     ```
+5. **预览**：在同一个临时脚本里实例化面板，按真实配置填入示例状态（奖励图标、今日、已领取），渲染成 PNG，与设计稿逐区域对比后再交给用户。差异分两类汇报：导入问题（错位、缺图、颜色、层级）要修；数据与本地化差异（如 `Day` 与 `DAY`、`+100` 与 `x 500`、奖励数量）来自真实配置，是第 2 步已确认过的，单独列出。
 
 ### 拆开被合并的分组
 
@@ -129,7 +138,7 @@ AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模�
 
 ## 6. 验证并汇报
 
-1. 让项目编译通过；运行档案 `validators` 以外、与本模块相关的项目检查（如果项目有）。
+1. 让项目编译通过；运行档案 `validators` 以外、与本模块相关的项目检查（如果项目有）。确认素材所在的图集被项目的图集构建和校验覆盖；手工建的图集不受项目校验管理，要检查它没有因为新图超出最大尺寸而拆成多页。
 2. 渲染导入结果并对比。编辑器关着时运行：
    ```
    "<Unity.exe>" -batchmode -projectPath "<项目>" -executeMethod AutoUI.Editor.AutoUiPreview.RenderFromCommandLine -autoUiPrefab "<视觉或面板 Prefab>" -autoUiOut "<组装包>\unity-preview.png" -logFile "<组装包>\unity-preview.log" [-autoUiCanvas 1080x1920]
