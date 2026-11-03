@@ -67,6 +67,20 @@
             executeAction(charIDToTypeID(visible ? "Shw " : "Hd  "), descriptor, DialogModes.NO);
         }
     }
+    // Document data such as an animation timeline makes Photoshop refuse PNG ("Save" parameters invalid),
+    // and duplicate() copies it, so the rendered layer moves into a new document that holds only its pixels.
+    function bare(document) {
+        var copy = app.documents.add(document.width, document.height, document.resolution, document.name,
+            NewDocumentMode.RGB, DocumentFill.TRANSPARENT, 1, BitsPerChannelType.EIGHT, "sRGB IEC61966-2.1");
+        try {
+            app.activeDocument = document;
+            document.activeLayer.duplicate(copy, ElementPlacement.PLACEATBEGINNING);
+            app.activeDocument = copy;
+            copy.layers[copy.layers.length - 1].remove();
+        } catch (error) { copy.close(SaveOptions.DONOTSAVECHANGES); throw error; }
+        document.close(SaveOptions.DONOTSAVECHANGES);
+        return copy;
+    }
     function normalize(path) { return String(path).replace(/\\/g, "/").toLowerCase(); }
     try {
         app.displayDialogs = DialogModes.NO;
@@ -145,7 +159,9 @@
             options.interlaced = false;
             // Auto UI re-encodes every sprite, so Photoshop's slow maximum compression is wasted.
             try { options.compression = 1; } catch (unsupported) {}
-            raster.saveAs(new File(plan.destination + "/img_" + item.id + ".png"), options, true, Extension.LOWERCASE);
+            var png = new File(plan.destination + "/img_" + item.id + ".png");
+            try { raster.saveAs(png, options, true, Extension.LOWERCASE); }
+            catch (refused) { raster = bare(raster); raster.saveAs(png, options, true, Extension.LOWERCASE); }
             exported.push({id: item.id, rect: {x: left, y: top, width: right - left, height: bottom - top}});
             raster.close(SaveOptions.DONOTSAVECHANGES); raster = null;
         }
