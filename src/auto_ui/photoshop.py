@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 from psd_tools import PSDImage
 
-from .exporter import ExportError, _report_html, file_sha256, read_json, safe_file, write_json
+from .package_io import ExportError, file_sha256, read_json, report_html, safe_file, write_json
 from .resources import ResourceStore
 from .source_tree import SourceContext, map_render
 
@@ -166,7 +166,7 @@ def finalize_job(output: str | Path) -> dict:
                   "comparison": comparison, "issues": issues}
         write_json(staging / "layout.json", layout)
         write_json(staging / "report.json", report)
-        (staging / "report.html").write_text(_report_html(layout, report, reference_path.exists()), encoding="utf-8")
+        (staging / "report.html").write_text(report_html(layout, report, reference_path.exists()), encoding="utf-8")
         files = [p for p in staging.rglob("*") if p.is_file()]
         files.sort(key=lambda p: p.name == "layout.json")
         for path in files:

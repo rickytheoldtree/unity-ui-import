@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from .exporter import ExportError, read_json, safe_file
+from .package_io import ExportError, read_json, safe_file
 from .project_plan import meaningless_name
 
 TILE, LABEL, COLUMNS = 180, 34, 6

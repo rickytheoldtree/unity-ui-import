@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from . import __version__
-from .exporter import ExportError, file_sha256, read_json, safe_file, write_json
+from .package_io import ExportError, file_sha256, read_json, safe_file, write_json
 from .resources import perceptual_hash, pixel_digest
 
 PROFILE_KEYS = {"schemaVersion", "name", "canvas", "library", "placement", "naming", "textureImport",

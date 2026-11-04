@@ -7,7 +7,10 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .exporter import ExportError, export_psd, read_json
+from .package_io import ExportError, read_json
+
+# 给 AI skill 用的精简版 CLI 不带这些依赖，只能处理已有导出包。
+FULL_ONLY_MODULES = {"numpy", "psd_tools", "scipy", "aggdraw", "tkinter"}
 
 
 def main(argv=None):
@@ -59,12 +62,12 @@ def main(argv=None):
     template.add_argument("package", type=Path)
     template.add_argument("--output", "-o", required=True, type=Path)
     args = parser.parse_args(argv)
-    if args.command in (None, "gui"):
-        from .gui import launch
-        launch()
-        return 0
-    logging.basicConfig(level=logging.ERROR)
     try:
+        if args.command in (None, "gui"):
+            from .gui import launch
+            launch()
+            return 0
+        logging.basicConfig(level=logging.ERROR)
         if args.command == "inspect":
             from .composition import open_package
             package = open_package(args.package)
@@ -81,7 +84,7 @@ def main(argv=None):
             return 0
         if args.command == "recipe-template":
             from .composition import recipe_template
-            from .exporter import write_json
+            from .package_io import write_json
             if args.output.exists():
                 raise ExportError("配置文件已存在，请选择新文件名，避免覆盖手工设置。")
             args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -119,6 +122,7 @@ def main(argv=None):
             from .photoshop import finalize_job
             print(json.dumps(finalize_job(args.output), ensure_ascii=False))
             return 0
+        from .exporter import export_psd
         options = read_json(args.config) if args.config else {}
         if args.smart_depth is not None:
             options["smartDepth"] = args.smart_depth
@@ -126,6 +130,11 @@ def main(argv=None):
                             progress=lambda message: print(message, file=sys.stderr, flush=True))
         print(json.dumps(result, ensure_ascii=False))
         return 2 if args.strict and result["reviewRequired"] else 0
+    except ModuleNotFoundError as exc:
+        if exc.name not in FULL_ONLY_MODULES:
+            raise
+        print(f"{args.command or 'gui'} 需要完整版 AutoUI.exe：当前程序不含 {exc.name}。", file=sys.stderr)
+        return 1
     except (ExportError, OSError, ValueError, RuntimeError) as exc:
         print(f"导出失败：{exc}", file=sys.stderr)
         return 1

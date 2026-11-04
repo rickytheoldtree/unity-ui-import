@@ -8,7 +8,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from .exporter import ExportError
+from .package_io import ExportError
 
 
 def detect_photoshop() -> dict:

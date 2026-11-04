@@ -20,6 +20,8 @@
 
 v0.3.1 新增 Windows「一键 PS 渲染并合并」：通过本机 COM 接口自动启动/连接 PS、执行脚本和回填。自动选择 32/64 位接口，无需安装额外 Python 包。安装修复后，Photoshop CC 2018（64 位）已实际自动启动并完成小样本原生渲染及回填，像素对比完全一致；大文档效果和耗时仍需单独验收。详见 [PS 自动调用记录](docs/usability/photoshop-automation.md)。
 
+v0.7.0：AI skill 自带精简版 CLI `AutoUICli.exe`（约 34 MB，完整版约 146 MB），安装时复制进 skill 目录。它只处理已有导出包（`inspect`、`sheet`、`recipe-template`、`compose`、`plan`），不含 PSD 解析和桌面界面的依赖；切图和 Photoshop 渲染仍用完整版。
+
 v0.6.0：Unity 端改为只含编辑器工具的 OpenUPM 包 `com.rickit.autoui`，去掉运行时组件；生成的 Prefab 不再依赖 Auto UI，节点对应关系记在页面登记表。切图时可直接用 Photoshop 渲染效果。
 
 v0.5.0：桌面窗口改为“切图 → 检查还原 → 交给 AI”三步，切图之后由 `auto-ui-import` skill 完成整理、导入、接入和验证。智能对象默认整体导出（美术合并成智能对象即表示一起切）。新增切图配置 `merge: false`/`effectsOn` 拆开带样式的分组，导入计划 `--no-prefab`/`--prune`，Unity 端预制体导出和预览。用这些能力把 flappy_drop 的签到面板换成七日签到新稿，项目自带的 62 项签到验证通过，记录见 [flappy_drop 导入试用](docs/usability/flappy-drop-import.md)。
@@ -53,7 +55,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 ## 第一步：切图和信息
 
-当前 Windows 分发位置：`dist/v0.6.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
+当前 Windows 分发位置：`dist/v0.7.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
 1. 选择分层 PSD 或 PSB。输出目录默认是 PSD 旁的 `<名字>_autoui`；每份 PSD 用独立目录，再次导出选同一个目录。
 2. 点击「开始切图」。智能对象展开层数和切图配置在「高级选项」里。
@@ -181,9 +183,10 @@ flappy_drop 隔离副本的实测记录见 [flappy_drop 导入试用](docs/usabi
 | `skills/auto-ui-import/reference/profile.md` | 首次接入项目时怎么起草项目档案 `autoui.profile.json` | 是 |
 | `tools/install_skill.ps1` | 安装脚本；打包时复制为发布目录的 `install-skill.ps1` | 是 |
 | `dist/<版本>/AutoUI/skills/auto-ui-import/` | 打包时复制的副本 | 否（dist 不提交） |
-| `%USERPROFILE%\.claude\skills\auto-ui-import\` | 实际生效的安装位置，多一个 `tool.json` | 否 |
+| `dist/<版本>/AutoUI/cli/AutoUICli/` | 打包时生成的精简版 CLI | 否（dist 不提交） |
+| `%USERPROFILE%\.claude\skills\auto-ui-import\` | 实际生效的安装位置，多一个 `tool.json` 和 `bin\AutoUICli\` | 否 |
 
-`tool.json` 由安装脚本生成，记录本机 `AutoUI.exe` 和 Unity 包目录的绝对路径及版本，skill 靠它找到工具。它因机器而异，仓库里已忽略（`skills/*/tool.json`）。
+skill 处理导出包的命令直接调用自己目录下的 `bin\AutoUICli\AutoUICli.exe`。精简版排除了 numpy、psd_tools、scipy、aggdraw 和 tkinter，需要它们的命令（`export`、`gui`、Photoshop 相关）会提示改用完整版。`tool.json` 由安装脚本生成，记录本机完整版 `AutoUI.exe` 和 Unity 包目录的绝对路径及版本，skill 切图、用 Photoshop 渲染和核对 Unity 包版本时用它。它因机器而异，仓库里已忽略（`skills/*/tool.json`）。
 
 ### skill 会做什么、在哪里停下来问
 
@@ -195,11 +198,11 @@ AI 自己完成：读导出包和参考图、写页面配置并起名、生成�
 
 ### 安装与更新
 
-- 使用发布版：运行发布目录里的 `install-skill.ps1`，会安装同目录的 skill，并指向同目录的 `AutoUI.exe`。
-- 修改 skill 后：改仓库里的源文件，然后用仓库脚本重新安装，不必重新打包：
+- 使用发布版：运行发布目录里的 `install-skill.ps1`，会安装同目录的 skill，复制 `cli\AutoUICli` 进 skill，并指向同目录的 `AutoUI.exe`。两者版本不一致时安装失败。
+- 修改 skill 后：改仓库里的源文件，然后用仓库脚本重新安装，不必重新打包（改了 Python 代码则要重新打包，精简版 CLI 才会更新）：
 
   ```powershell
-  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.6.0/AutoUI/AutoUI.exe
+  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.7.0/AutoUI/AutoUI.exe
   ```
 
 - 工具或 Unity 包有改动时要升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.rickit.autoui/package.json`），并发布 Unity 包。skill 比较项目 manifest 里的包版本和 `tool.json` 的版本来提醒升级。
@@ -255,8 +258,8 @@ python -m venv .venv
 $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
-powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.6.0
-powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.6.0/AutoUI/AutoUI.exe
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.7.0
+powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.7.0/AutoUI/AutoUI.exe
 .venv\Scripts\python tools/validate_unity.py <任一 Unity 2022.3 项目的 Library/PackageCache>
 ```
 
