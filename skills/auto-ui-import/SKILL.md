@@ -31,8 +31,8 @@ Unity 项目：<目录，可省略，默认当前工作目录>
 
 ## 0. 准备
 
-1. 找到工具。读本 skill 目录下的 `tool.json`，取得 `exe`（AutoUI.exe）和 `unityPackage`（Unity 包目录）。环境变量 `AUTO_UI_EXE` 优先。运行 `"<exe>" --version` 确认可用；下文用 `AutoUI.exe` 代指它。
-2. 确认导出包：`AutoUI.exe inspect <导出包> --nodes`。报错就停下来告诉用户。
+1. 找到工具。本 skill 目录下的 `bin\AutoUICli\AutoUICli.exe` 是随 skill 安装的精简版 CLI，处理已有导出包的命令（`inspect`、`sheet`、`recipe-template`、`compose`、`plan`）都用它；运行 `"<它>" --version` 确认可用，下文用 `AutoUICli.exe` 代指它。它不含 PSD 解析，切图和 Photoshop 渲染要用完整版：读本 skill 目录下的 `tool.json`，`exe` 是完整版 AutoUI.exe（环境变量 `AUTO_UI_EXE` 优先），下文用 `AutoUI.exe` 代指它；`unityPackage` 是 Unity 包目录，`version` 是工具版本。
+2. 确认导出包：`AutoUICli.exe inspect <导出包> --nodes`。报错就停下来告诉用户。
 3. 确认 Unity 项目根目录（包含 `Assets`、`ProjectSettings`）。读 `ProjectSettings/ProjectVersion.txt` 得到 Unity 版本，编辑器一般在 `C:\Program Files\Unity\Hub\Editor\<版本>\Editor\Unity.exe`。
 4. 找档案：在 `Assets` 下搜索 `autoui.profile.json`。找 Unity 包：`Packages/manifest.json` 的 `dependencies` 里应有 `com.rickit.autoui`（从 OpenUPM 安装），`scopedRegistries` 里 `package.openupm.com` 的 `scopes` 应包含 `com.rickit.autoui`。包只含编辑器工具，生成的 Prefab 不依赖它。
    - **两者都在**：比较 manifest 里的版本和 `tool.json` 的 `version`。项目里的更旧时，告诉用户并提议改版本号，确认后再改。然后继续。
@@ -45,7 +45,7 @@ Unity 项目：<目录，可省略，默认当前工作目录>
 ## 1. 读懂界面
 
 1. `inspect --nodes` 的结果是完整节点树：`id`、`parentId`、`sourceName`（美术图层名）、`kind`、`rect`、`assetId`。
-2. 看图：读导出包里的 `reference.png`（PSD 合成图）。要看一批节点，用 `AutoUI.exe sheet <导出包> -o <临时目录>\sheet.png [--unnamed | --nodes id,id]` 生成带节点 ID 的拼图，一次读完；单张切图在 `sprites/` 下，按 `assetId` 对应。
+2. 看图：读导出包里的 `reference.png`（PSD 合成图）。要看一批节点，用 `AutoUICli.exe sheet <导出包> -o <临时目录>\sheet.png [--unnamed | --nodes id,id]` 生成带节点 ID 的拼图，一次读完；单张切图在 `sprites/` 下，按 `assetId` 对应。
 3. 读 `report.json`：`reviewRequired` 和 `comparison`（或组装包的 `sourceComparison`）。用户已在窗口里确认过还原效果；差异明显大时仍要在汇报里提一句。这个比例针对整份 PSD，组装包排除了部分节点时，裁出保留节点的区域看源导出包的 `difference.png`，判断差异是否落在要用的图上。
 4. 找出：参考背景（游戏画面、底部菜单等不属于本界面的部分）、遮罩、可点击元素、重复结构（如 DAY 1–7）、文字图层（按钮文字、数字、标题）。
 5. **确定稿子与游戏的对应关系。** 美术切图不一定按游戏比例出，可能只切局部，也可能有自己的发挥。不要默认“稿子 1px = 游戏 1 单位、稿子画布 = 屏幕”：
@@ -58,18 +58,18 @@ Unity 项目：<目录，可省略，默认当前工作目录>
 
 ## 2. 页面配置并组装
 
-1. `AutoUI.exe recipe-template <导出包> -o <导出包>\ui.recipe.json`（已有就直接改）。格式见 [reference/recipe.md](reference/recipe.md)。
+1. `AutoUICli.exe recipe-template <导出包> -o <导出包>\ui.recipe.json`（已有就直接改）。格式见 [reference/recipe.md](reference/recipe.md)。
 2. 先填结构：
    - `name`：页面名。
    - `excludeSubtrees`：参考背景；`retainSubtrees`：被排除子树里要保留的遮罩等。
    - `nodes`：主要分组和容器起名；按钮设 `kind: "button"` 和 `fit: true`；重复结构用 `role` 标出（如 `dayItem`）。名字用项目习惯（flappy_drop 是英文 PascalCase），同一页面内唯一。
-3. 组装：`AutoUI.exe compose <导出包> --recipe <导出包>\ui.recipe.json -o <导出包>_ui`。之后反复更新同一个目录。
-4. 起名：`AutoUI.exe sheet <导出包>_ui --unnamed -o <临时目录>\unnamed.png`，读这张图，给每个图层名没有含义的节点起名（被排除的背景已不在组装包里）。共用同一张图的节点可以按位置加后缀，例如 `DayCardFrame_Day4`。写回配置后重新组装。
+3. 组装：`AutoUICli.exe compose <导出包> --recipe <导出包>\ui.recipe.json -o <导出包>_ui`。之后反复更新同一个目录。
+4. 起名：`AutoUICli.exe sheet <导出包>_ui --unnamed -o <临时目录>\unnamed.png`，读这张图，给每个图层名没有含义的节点起名（被排除的背景已不在组装包里）。共用同一张图的节点可以按位置加后缀，例如 `DayCardFrame_Day4`。写回配置后重新组装。
 
 ## 3. 导入计划
 
 ```
-AutoUI.exe plan <组装包> --project <项目> --profile <档案> --module <模块>
+AutoUICli.exe plan <组装包> --project <项目> --profile <档案> --module <模块>
 ```
 
 读 `<组装包>\import-plan.json`（同名 `.html` 给人看），逐项处理后重新生成，直到只剩需要用户决定的事项：

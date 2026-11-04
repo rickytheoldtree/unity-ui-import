@@ -1,5 +1,5 @@
 # Changelog
-## [Unreleased]
+## [0.7.0] - 2026-11-04
 ### Changed
 - When a plan adopts a manifest written for another package of the same page, files carried over as unused lose their old node IDs, which name layers of the old design.
 

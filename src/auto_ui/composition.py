@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import __version__
-from .exporter import ExportError, _report_html, file_sha256, read_json, safe_file, write_json
+from .package_io import ExportError, file_sha256, read_json, report_html, safe_file, write_json
 from .resources import ResourceStore
 
 
@@ -196,7 +196,7 @@ def compose_package(package: str | Path, output: str | Path, recipe: dict | None
         write_json(staging / ".auto-ui-compose.json", {"sourceDocumentId": source_id, "recipeId": recipe_id,
                                                        "sourceManifest": str(original["manifest"]),
                                                        "sourceManifestSha256": file_sha256(original["manifest"])})
-        (staging / "report.html").write_text(_report_html(layout, report, (staging / "reference.png").is_file()), encoding="utf-8")
+        (staging / "report.html").write_text(report_html(layout, report, (staging / "reference.png").is_file()), encoding="utf-8")
         files = [path for path in staging.rglob("*") if path.is_file()]
         files.sort(key=lambda path: path.name == "layout.json")
         output.mkdir(parents=True, exist_ok=True)

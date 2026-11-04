@@ -1,3 +1,3 @@
 """Two-stage PSD to Unity UI pipeline."""
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
