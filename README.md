@@ -20,6 +20,8 @@
 
 v0.3.1 新增 Windows「一键 PS 渲染并合并」：通过本机 COM 接口自动启动/连接 PS、执行脚本和回填。自动选择 32/64 位接口，无需安装额外 Python 包。安装修复后，Photoshop CC 2018（64 位）已实际自动启动并完成小样本原生渲染及回填，像素对比完全一致；大文档效果和耗时仍需单独验收。详见 [PS 自动调用记录](docs/usability/photoshop-automation.md)。
 
+v0.8.0：导入计划可以用新图替换项目旧图（`replace`，保留 GUID、引用和导入设置）；同款素材按图形主体比对，允许尺寸和透明边不同，找到后必须在页面配置里决定复用还是新建；九宫格可以写在页面配置里。Unity 包需同步升到 0.8.0。
+
 v0.7.0：AI skill 自带精简版 CLI `AutoUICli.exe`（约 34 MB，完整版约 146 MB），安装时复制进 skill 目录。它只处理已有导出包（`inspect`、`sheet`、`recipe-template`、`compose`、`plan`），不含 PSD 解析和桌面界面的依赖；切图和 Photoshop 渲染仍用完整版。
 
 v0.6.0：Unity 端改为只含编辑器工具的 OpenUPM 包 `com.rickit.autoui`，去掉运行时组件；生成的 Prefab 不再依赖 Auto UI，节点对应关系记在页面登记表。切图时可直接用 Photoshop 渲染效果。
@@ -55,7 +57,7 @@ Unity Prefab / 后续 Cocos Prefab、Godot Scene
 
 ## 第一步：切图和信息
 
-当前 Windows 分发位置：`dist/v0.7.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
+当前 Windows 分发位置：`dist/v0.8.0/AutoUI/AutoUI.exe`。双击打开桌面窗口；必须保留同目录的 `_internal` 文件夹。旧版 EXE 可继续保留。
 
 1. 选择分层 PSD 或 PSB。输出目录默认是 PSD 旁的 `<名字>_autoui`；每份 PSD 用独立目录，再次导出选同一个目录。
 2. 点击「开始切图」。智能对象展开层数和切图配置在「高级选项」里。
@@ -156,7 +158,7 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
    AutoUI.exe plan 'D:\art\page_ui' --project 'D:\repo\game' --profile 'D:\repo\game\Assets\Game\Editor\AutoUI\autoui.profile.json' --module CheckIn
    ```
 
-   打开包目录里的 `import-plan.html`，查看新建、复用、重命名的素材和问题。像素完全一致的已有素材直接引用原资源；近似的只报告。名称无意义的图层先用临时文件名，在页面配置中起名后，下次导入会重命名并保留 GUID。
+   打开包目录里的 `import-plan.html`，查看新建、复用、重命名的素材和问题。像素完全一致的已有素材直接引用原资源；同款但尺寸、透明边或渲染略有不同的，需要在页面配置里决定复用（`reuse`）还是新建，对比图在 `import-plan.compare.png`。名称无意义的图层先用临时文件名，在页面配置中起名后，下次导入会重命名并保留 GUID。
 
 2. 在 Unity 中执行计划：调用 `AutoUI.Editor.AutoUiPlanImporter.Apply(计划路径)`，或用命令行：
 
@@ -164,7 +166,7 @@ AutoUI.exe compose 'D:\art\page_export' --recipe 'D:\art\page.recipe.json' -o 'D
    Unity.exe -batchmode -projectPath 'D:\repo\game' -executeMethod AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine -autoUiPlan 'D:\art\page_ui\import-plan.json'
    ```
 
-   换皮已有界面时，`plan` 加 `--no-prefab` 只导入素材、不生成视觉 Prefab；加 `--prune` 删除本页面上次导入、本次不再使用的文件（只删登记过且未被修改的文件）。设计稿换了新 PSD 时，加 `--adopt-manifest` 接管该页面旧导出包的登记表：像素相同的素材保持登记，旧稿独有的素材先列为 `ORPHAN`，确认后再 `--prune`。Unity 端另有 `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine`（把现有预制体的层级、位置、布局参数和脚本引用导出成 JSON）和 `AutoUiPreview.RenderFromCommandLine`（全屏面板加 `-autoUiCanvas 1080x1920`），供换皮时对照。
+   换皮已有界面时，`plan` 加 `--no-prefab` 只导入素材、不生成视觉 Prefab；要更新旧图时在页面配置写 `replace`，新图写进原文件，GUID、引用和导入设置不变，计划会列出哪些资源引用它；加 `--prune` 删除本页面上次导入、本次不再使用的文件（只删登记过且未被修改的文件）。设计稿换了新 PSD 时，加 `--adopt-manifest` 接管该页面旧导出包的登记表：像素相同的素材保持登记，旧稿独有的素材先列为 `ORPHAN`，确认后再 `--prune`。Unity 端另有 `AutoUI.Editor.AutoUiPrefabDump.DumpFromCommandLine`（把现有预制体的层级、位置、布局参数和脚本引用导出成 JSON）和 `AutoUiPreview.RenderFromCommandLine`（全屏面板加 `-autoUiCanvas 1080x1920`），供换皮时对照。
 
    导出包仍有待检查效果时，需加 `-autoUiAcceptReview` 表示已检查。执行前逐项核对计划依据的导出包、档案、登记表和项目素材，任何一项变化都拒绝执行。只修改登记过的文件。结果和项目校验写到 `import-plan.result.json`。
 
@@ -202,7 +204,7 @@ AI 自己完成：读导出包和参考图、写页面配置并起名、生成�
 - 修改 skill 后：改仓库里的源文件，然后用仓库脚本重新安装，不必重新打包（改了 Python 代码则要重新打包，精简版 CLI 才会更新）：
 
   ```powershell
-  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.7.0/AutoUI/AutoUI.exe
+  powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.8.0/AutoUI/AutoUI.exe
   ```
 
 - 工具或 Unity 包有改动时要升版本号（`pyproject.toml`、`src/auto_ui/__init__.py`、`unity/com.rickit.autoui/package.json`），并发布 Unity 包。skill 比较项目 manifest 里的包版本和 `tool.json` 的版本来提醒升级。
@@ -258,8 +260,8 @@ python -m venv .venv
 $env:PYTHONPATH = "$PWD\src"
 .venv\Scripts\python -m unittest discover -s tests -v
 .venv\Scripts\python -m auto_ui gui
-powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.7.0
-powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.7.0/AutoUI/AutoUI.exe
+powershell -ExecutionPolicy Bypass -File tools/build.ps1 -SkipInstall -DistPath dist/v0.8.0
+powershell -ExecutionPolicy Bypass -File tools/install_skill.ps1 -Exe dist/v0.8.0/AutoUI/AutoUI.exe
 .venv\Scripts\python tools/validate_unity.py <任一 Unity 2022.3 项目的 Library/PackageCache>
 ```
 

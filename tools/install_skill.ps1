@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $release = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'AutoUI.exe')
 $root = if ($release) { $PSScriptRoot } else { Split-Path -Parent $PSScriptRoot }
 if (!$Exe) {
-    if (!$release) { throw '在仓库中运行时请用 -Exe 指定 AutoUI.exe，例如 dist\v0.7.0\AutoUI\AutoUI.exe。' }
+    if (!$release) { throw '在仓库中运行时请用 -Exe 指定 AutoUI.exe，例如 dist\v0.8.0\AutoUI\AutoUI.exe。' }
     $Exe = Join-Path $root 'AutoUI.exe'
 }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path

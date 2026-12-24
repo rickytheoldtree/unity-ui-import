@@ -107,7 +107,9 @@ def main(argv=None):
             result = make_plan(args.package, args.project, args.profile, args.module, args.page,
                                prefab=not args.no_prefab, prune=args.prune, adopt=args.adopt_manifest)
             path = write_plan(result, args.out)
-            print(json.dumps({"plan": str(path), **result["summary"]}, ensure_ascii=False))
+            compare = path.with_suffix(".compare.png")
+            print(json.dumps({"plan": str(path), **({"compare": str(compare)} if compare.is_file() else {}), **result["summary"]},
+                             ensure_ascii=False))
             return 1 if result["summary"]["errors"] else 0
         if args.command == "photoshop-job":
             from .photoshop import prepare_job

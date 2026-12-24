@@ -17,15 +17,6 @@ def pixel_digest(image: Image.Image) -> tuple[str, Image.Image]:
     return hashlib.sha256(struct.pack(">II", image.width, image.height) + values.tobytes()).hexdigest(), values
 
 
-def perceptual_hash(image: Image.Image) -> str:
-    """64-bit difference hash over the image composited on mid gray; only for reporting near matches."""
-    flat = Image.new("RGBA", image.size, (128, 128, 128, 255))
-    flat.alpha_composite(image.convert("RGBA"))
-    gray = flat.convert("L").resize((9, 8), Image.Resampling.LANCZOS).tobytes()
-    bits = [gray[row * 9 + column + 1] > gray[row * 9 + column] for row in range(8) for column in range(8)]
-    return "%016x" % int("".join("1" if bit else "0" for bit in bits), 2)
-
-
 class ResourceStore:
     def __init__(self, directory: Path):
         self.directory = directory

@@ -78,6 +78,19 @@ class CompositionTests(unittest.TestCase):
             compose_package(self.package, self.root / "ui", recipe)
         self.assertEqual((self.root / "ui/layout.json").read_bytes(), original)
 
+    def test_reuse_replace_and_border_are_checked_and_written_to_the_layout(self):
+        recipe = recipe_template(self.package)
+        recipe["nodes"] = {"l_10": {"reuse": False}, "l_30": {"replace": "Assets/UI/Old.png", "border": [3, 4, 5, 6]}}
+        compose_package(self.package, self.root / "ui", recipe)
+        nodes = {node["id"]: node for node in open_package(self.root / "ui")["layout"]["nodes"]}
+        self.assertIs(nodes["l_10"]["reuse"], False)
+        self.assertEqual((nodes["l_30"]["replace"], nodes["l_30"]["border"]), ("Assets/UI/Old.png", [3, 4, 5, 6]))
+        for settings in ({"replace": False}, {"replace": "Assets/../Old.png"}, {"border": [30, 0, 30, 0]}, {"border": [1, 2, 3]},
+                         {"reuse": "Assets/A.png", "replace": "Assets/B.png"}):
+            recipe["nodes"] = {"l_30": settings}
+            with self.assertRaises(ExportError, msg=str(settings)):
+                compose_package(self.package, self.root / "ui", recipe)
+
     def test_session_remembers_package_and_ignores_corrupt_file(self):
         path = self.root / "settings/session.json"
         save_session({"package": str(self.package), "recipe": "七日签到.json"}, path)

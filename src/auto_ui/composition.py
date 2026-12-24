@@ -102,18 +102,29 @@ def compose_package(package: str | Path, output: str | Path, recipe: dict | None
             parent = nodes_by_id[parent].get("parentId", "")
         node["parentId"] = parent
         settings = overrides.get(node["id"], {})
-        if not isinstance(settings, dict) or set(settings) - {"name", "kind", "fit", "visible", "role", "raycastTarget", "reuse"}:
+        if not isinstance(settings, dict) or set(settings) - {"name", "kind", "fit", "visible", "role", "raycastTarget", "reuse", "replace", "border"}:
             raise ExportError("节点组装配置包含未知字段：" + node["id"])
         for flag in ("fit", "visible", "raycastTarget"):
             if flag in settings and type(settings[flag]) is not bool:
                 raise ExportError(node["id"] + "." + flag + " 必须是布尔值。")
-        reuse = settings.get("reuse")
-        if reuse is not None and (not isinstance(reuse, str) or not reuse.startswith("Assets/") or not reuse.endswith(".png")
-                                  or not node.get("asset") or ".." in reuse.split("/")):
-            raise ExportError(node["id"] + ".reuse 必须是项目内的 PNG 路径（Assets/…png），且只用于图片节点。")
+        for key in ("reuse", "replace"):
+            path = settings.get(key)
+            if key not in settings or (key == "reuse" and path is False and node.get("asset")):
+                continue
+            if (not isinstance(path, str) or not path.startswith("Assets/") or not path.endswith(".png")
+                    or not node.get("asset") or ".." in path.split("/")):
+                raise ExportError(f"{node['id']}.{key} 必须是项目内的 PNG 路径（Assets/…png）{'或 false' if key == 'reuse' else ''}，且只用于图片节点。")
+        if isinstance(settings.get("reuse"), str) and "replace" in settings:
+            raise ExportError(node["id"] + " 不能同时设置 reuse 和 replace：前者改用已有素材，后者用新图覆盖已有素材。")
+        if "border" in settings:
+            border = settings["border"]
+            if (not node.get("asset") or not isinstance(border, list) or len(border) != 4
+                    or any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in border)
+                    or border[0] + border[2] > node["rect"]["width"] or border[1] + border[3] > node["rect"]["height"]):
+                raise ExportError(node["id"] + ".border 必须是四个非负数（左、上、右、下），不超过切图尺寸，且只用于图片节点。")
         if settings.get("kind", node["kind"]) not in ("image", "group", "button", "text"):
             raise ExportError("未知节点类型：" + node["id"])
-        for key in ("name", "kind", "visible", "role", "raycastTarget", "reuse"):
+        for key in ("name", "kind", "visible", "role", "raycastTarget", "reuse", "replace", "border"):
             if key in settings:
                 node[key] = settings[key]
         name = node.get("name", node["id"])

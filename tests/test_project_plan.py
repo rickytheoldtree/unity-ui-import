@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from PIL import Image
+
 from auto_ui.exporter import export_psd
 from auto_ui.project_plan import make_plan, meaningless_name, write_plan
 from test_exporter import make_fixture
@@ -110,7 +112,6 @@ class ProjectPlanTests(unittest.TestCase):
         self.assertEqual(renamed["renameTo"], "Assets/UI/CheckIn/Sprites/Main/RedPanel.png")
 
     def test_config_can_reuse_a_near_identical_project_sprite(self):
-        from PIL import Image
         node = self.images[1]
         with Image.open(self.package / node["asset"]) as image:
             image.convert("RGBA").point(lambda value: max(0, value - 1)).save(self.project / "Assets/Shared/Sprites/Red.png")
@@ -125,6 +126,134 @@ class ProjectPlanTests(unittest.TestCase):
         next(item for item in layout["nodes"] if item["id"] == node["id"])["reuse"] = "Assets/Shared/Sprites/Missing.png"
         (self.package / "layout.json").write_text(json.dumps(layout), encoding="utf-8")
         self.assertIn("REUSE_INVALID", {item["code"] for item in self.plan()["issues"] if item["severity"] == "error"})
+
+    def configure(self, node, **settings):
+        path = self.package / "layout.json"
+        layout = json.loads(path.read_text(encoding="utf-8"))
+        next(item for item in layout["nodes"] if item["id"] == node["id"]).update(settings)
+        path.write_text(json.dumps(layout), encoding="utf-8")
+
+    def draw(self, relative, image, guid, border=(0, 0, 0, 0)):
+        path = self.project / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(path)
+        left, top, right, bottom = border
+        Path(str(path) + ".meta").write_text(sprite_meta(guid).replace(
+            "x: 0, y: 0, z: 0, w: 0", f"x: {left}, y: {bottom}, z: {right}, w: {top}"), encoding="utf-8")
+
+    def codes(self, plan, severity):
+        return {item["code"] for item in plan["issues"] if item["severity"] == severity}
+
+    def entry(self, plan, node):
+        return next(entry for entry in plan["assets"] if node["id"] in entry["nodeIds"])
+
+    def art(self, node, size=None, color=None):
+        """Replace a node's sprite with a panel that has a dark mark, so different pictures can be told apart."""
+        size = size or (int(node["rect"]["width"]), int(node["rect"]["height"]))
+        image = Image.new("RGBA", size, color or (220, 60, 40, 255))
+        image.paste((20, 20, 60, 255), (0, 0, size[0] // 2, size[1] // 2))
+        return image
+
+    def test_same_picture_in_another_size_needs_a_decision_and_is_placed_over_the_design(self):
+        node = self.images[1]
+        art = self.art(node)
+        art.save(self.package / node["asset"])
+        # Twice the size with a transparent margin of 10 on the left and 6 on top.
+        other = Image.new("RGBA", (art.width * 2 + 10, art.height * 2 + 6))
+        other.paste(art.resize((art.width * 2, art.height * 2), Image.Resampling.NEAREST), (10, 6))
+        self.draw("Assets/Shared/Sprites/Panel.png", other, "d" * 32)
+        plan = self.plan()
+        self.assertIn("REUSE_DECISION", self.codes(plan, "error"))
+        match = self.entry(plan, node)["matches"][0]
+        self.assertEqual((match["path"], match["identical"], match["scale"]), ("Assets/Shared/Sprites/Panel.png", True, 0.5))
+        self.assertTrue(write_plan(plan).with_suffix(".compare.png").is_file())
+
+        self.configure(node, reuse=False)
+        plan = self.plan()
+        self.assertEqual((plan["summary"]["errors"], self.entry(plan, node)["action"]), (0, "create"))
+
+        self.configure(node, reuse="Assets/Shared/Sprites/Panel.png")
+        plan = self.plan()
+        entry = self.entry(plan, node)
+        self.assertEqual((plan["summary"]["errors"], plan["schemaVersion"], entry["action"], entry["sliced"]), (0, 2, "reuse", False))
+        rect = node["rect"]
+        self.assertEqual(entry["rects"][node["id"]], {"x": rect["x"] - 5, "y": rect["y"] - 3, "width": rect["width"] + 5,
+                                                      "height": rect["height"] + 3})
+
+    def test_nine_sliced_sprite_of_other_proportions_is_reused_with_its_border(self):
+        node = self.images[1]
+        art = self.art(node)
+        self.draw("Assets/Shared/Sprites/Frame.png", self.art(node, (art.width * 3, art.height)), "d" * 32, (4, 4, 4, 4))
+        self.configure(node, reuse="Assets/Shared/Sprites/Frame.png")
+        plan = self.plan()
+        entry = self.entry(plan, node)
+        self.assertEqual((entry["sliced"], entry["borders"][node["id"]]), (True, [4, 4, 4, 4]))
+        self.assertEqual(entry["rects"][node["id"]], node["rect"])
+        self.draw("Assets/Shared/Sprites/Frame.png", self.art(node, (art.width * 3, art.height)), "d" * 32)
+        self.assertIn("REUSE_STRETCHED", self.codes(self.plan(), "warning"))
+
+    def test_different_picture_of_the_same_shape_is_not_a_match(self):
+        node = self.images[1]
+        art = self.art(node)
+        art.save(self.package / node["asset"])
+        changed = art.copy()
+        changed.paste((20, 20, 60, 255), (art.width // 2, art.height // 2, art.width, art.height))
+        self.draw("Assets/Shared/Sprites/Panel.png", changed, "d" * 32)
+        self.assertNotIn("REUSE_DECISION", self.codes(self.plan(), "error"))
+
+    def test_replacing_a_project_file_keeps_guid_border_and_lists_uses(self):
+        node, target = self.images[1], "Assets/UI/CheckIn/Sprites/OldPanel.png"
+        self.draw(target, self.art(node, (30, 30), (0, 90, 200, 255)), "e" * 32, (5, 5, 5, 5))
+        for name in ("A", "B"):
+            (self.project / f"Assets/UI/Other/{name}.prefab").write_text("m_Sprite: {guid: " + "e" * 32 + "}", encoding="utf-8")
+        self.configure(node, replace=target)
+        plan = self.plan()
+        entry = self.entry(plan, node)
+        self.assertEqual((entry["action"], entry["path"], entry["guid"], entry["importBorder"], plan["schemaVersion"]),
+                         ("replace", target, "e" * 32, None, 2))
+        self.assertEqual(entry["usedBy"], ["Assets/UI/Other/A.prefab", "Assets/UI/Other/B.prefab"])
+        self.assertLessEqual({"REPLACE_SHARED", "REPLACE_SIZE"}, self.codes(plan, "warning"))
+        self.assertEqual((plan["summary"]["errors"], plan["summary"]["replace"]), (0, 1))
+
+        # Applied and registered: kept while unchanged, replaced again when the art changes, never pruned.
+        self.place(target, node, "e" * 32)
+        manifest = self.project / "Assets/Editor/AutoUI/Manifests/UIPage.json"
+        manifest.parent.mkdir(parents=True)
+        registered = {"path": target, "guid": "e" * 32, "nodeIds": [node["id"]], "replaced": True}
+        manifest.write_text(json.dumps({"documentId": self.layout["documentId"], "assets": [registered]}), encoding="utf-8")
+        self.assertEqual((self.entry(self.plan(), node)["action"], self.entry(self.plan(), node)["replaced"]), ("keep", True))
+        self.configure(node, replace=None)
+        self.assertEqual(self.entry(self.plan(), node)["action"], "keep")
+        self.draw(target, self.art(node, color=(0, 90, 200, 255)), "e" * 32)
+        self.assertEqual((self.entry(self.plan(), node)["action"], self.entry(self.plan(), node)["path"]), ("replace", target))
+        registered["nodeIds"] = ["l_gone"]
+        manifest.write_text(json.dumps({"documentId": self.layout["documentId"], "assets": [registered]}), encoding="utf-8")
+        pruned = make_plan(self.package, self.project, self.profile, "CheckIn", "UIPage", self.cache, prefab=False, prune=True)
+        self.assertEqual(pruned["delete"], [])
+        self.assertIn(target, {item["path"] for item in pruned["issues"] if item["code"] == "ORPHAN"})
+
+    def test_a_file_being_replaced_is_not_reused_and_takes_one_image(self):
+        first, second = self.images[:2]
+        target = "Assets/Shared/Sprites/Old.png"
+        self.place(target, first, "e" * 32)
+        self.assertEqual(self.entry(self.plan(), first)["action"], "reuse")
+        self.configure(second, replace=target)
+        self.assertEqual(self.entry(self.plan(), first)["action"], "create")
+        self.configure(first, replace=target)
+        self.assertIn("REPLACE_INVALID", self.codes(self.plan(), "error"))
+
+    def test_new_border_updates_the_pages_own_file(self):
+        node = self.images[1]
+        entry = self.entry(self.plan(), node)
+        (self.project / entry["path"]).parent.mkdir(parents=True)
+        self.place(entry["path"], node, "c" * 32)
+        manifest = self.project / "Assets/Editor/AutoUI/Manifests/UIPage.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(json.dumps({"documentId": self.layout["documentId"], "assets": [
+            {"path": entry["path"], "guid": "c" * 32, "nodeIds": entry["nodeIds"]}]}), encoding="utf-8")
+        self.configure(node, border=[2, 2, 2, 2])
+        updated = self.entry(self.plan(), node)
+        self.assertEqual((updated["action"], updated["path"], updated["importBorder"]), ("update", entry["path"], [2, 2, 2, 2]))
 
     def test_prune_deletes_only_unused_registered_files(self):
         first = self.plan()
