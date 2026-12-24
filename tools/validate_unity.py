@@ -14,6 +14,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from psd_tools import PSDImage
+from psd_tools.api.layers import PixelLayer
+from psd_tools.constants import Tag
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -48,11 +50,46 @@ def unity(unity_exe, method, *args):
     return log
 
 
-def apply(unity_exe, package, page, module):
-    plan = make_plan(package, PROJECT, PROJECT / "Assets/Editor/AutoUI/autoui.profile.json", module, page, WORK / "index.json")
+def apply(unity_exe, package, page, module, prefab=True):
+    plan = make_plan(package, PROJECT, PROJECT / "Assets/Editor/AutoUI/autoui.profile.json", module, page, WORK / "index.json",
+                     prefab=prefab)
     path = write_plan(plan, WORK / f"{page}-plan.json")
     unity(unity_exe, "AutoUI.Editor.AutoUiPlanImporter.ApplyFromCommandLine", "-autoUiPlan", str(path), "-autoUiAcceptReview")
     return plan, json.loads((PROJECT / f"Assets/Editor/AutoUI/Manifests/{page}.json").read_text(encoding="utf-8"))
+
+
+def configure(package, node_id, **settings):
+    layout = json.loads((package / "layout.json").read_text(encoding="utf-8"))
+    next(n for n in layout["nodes"] if n["id"] == node_id).update(settings)
+    (package / "layout.json").write_text(json.dumps(layout, ensure_ascii=False), encoding="utf-8")
+
+
+def render_difference(unity_exe, prefab, package, name):
+    """Share of pixels where the rendered prefab differs visibly from the package's reconstruction."""
+    out = WORK / name
+    unity(unity_exe, "AutoUI.Editor.AutoUiPreview.RenderFromCommandLine", "-autoUiPrefab", prefab, "-autoUiOut", str(out))
+    expected = Image.new("RGBA", (200, 300), (40, 47, 60, 255))
+    expected.alpha_composite(Image.open(package / "reconstructed.png").convert("RGBA"))
+    delta = np.abs(np.asarray(expected.convert("RGB"), dtype=np.int16) - np.asarray(Image.open(out).convert("RGB"), dtype=np.int16))
+    return float((delta.max(axis=2) > 3).mean())
+
+
+def frame(size):
+    """Opaque panel with an 8 px border, whose corners show whether it was sliced or stretched."""
+    image = Image.new("RGBA", size, (240, 200, 40, 255))
+    image.paste((60, 20, 140, 255), (8, 8, size[0] - 8, size[1] - 8))
+    return image
+
+
+def place_sprite(path, image, sprite_guid, border=(0, 0, 0, 0)):
+    file = PROJECT / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    image.save(file)
+    left, top, right, bottom = border
+    Path(str(file) + ".meta").write_text(
+        f"fileFormatVersion: 2\nguid: {sprite_guid}\nTextureImporter:\n  serializedVersion: 12\n  mipmaps:\n    enableMipMap: 0\n"
+        f"  nPOTScale: 0\n  spriteMode: 1\n  spriteBorder: {{x: {left}, y: {bottom}, z: {right}, w: {top}}}\n"
+        "  alphaIsTransparency: 1\n  textureType: 8\n  maxTextureSize: 64\n  textureCompression: 0\n", encoding="utf-8")
 
 
 def object_ids(prefab):
@@ -86,6 +123,13 @@ def prepare(cache):
     pixel(other, "copy", (30, 220, 30, 255), (20, 10), 60, 80, 70)
     other.save(WORK / "other.psd")
     export_psd(WORK / "other.psd", WORK / "other_export")
+    sized = PSDImage.new("RGBA", (200, 300), color=(0, 0, 0, 0))
+    pixel(sized, "backdrop", (70, 90, 60, 255), (200, 300), 0, 0, 10)
+    for layer_id, size, left, top in ((81, (40, 24), 20, 30), (82, (120, 60), 40, 120)):
+        layer = PixelLayer.frompil(frame(size), sized, name="panel", left=left, top=top)
+        layer.tagged_blocks.set_data(Tag.LAYER_ID, layer_id)
+    sized.save(WORK / "sized.psd")
+    export_psd(WORK / "sized.psd", WORK / "sized_export")
 
 
 def main():
@@ -120,16 +164,44 @@ def main():
     check(renamed.get("RenamedPanel") == first_ids.get("l_30") and manifest["nodes"]["l_30"].endswith("RenamedPanel"),
           "renaming a node keeps its object and updates the manifest path")
 
+    # Its backdrop is nearly the first page's colour, so the plan asks; keep it as a new sprite.
+    other = make_plan(WORK / "other_export", PROJECT, PROJECT / "Assets/Editor/AutoUI/autoui.profile.json", "Page", "UIOther", WORK / "index.json")
+    check([i["code"] for i in other["issues"] if i["severity"] == "error"] == ["REUSE_DECISION"], "a near-identical sprite needs a decision")
+    configure(WORK / "other_export", "l_10", reuse=False)
     plan, _ = apply(unity_exe, WORK / "other_export", "UIOther", "Page")
     reused = [a for a in plan["assets"] if a["action"] == "reuse"]
     check(len(reused) == 1 and reused[0]["guid"] in first_guids.values(), "second page reuses the identical sprite of the first page")
 
-    out = WORK / "preview.png"
-    unity(unity_exe, "AutoUI.Editor.AutoUiPreview.RenderFromCommandLine", "-autoUiPrefab", prefab, "-autoUiOut", str(out))
-    expected = Image.new("RGBA", (200, 300), (40, 47, 60, 255))
-    expected.alpha_composite(Image.open(package / "reconstructed.png").convert("RGBA"))
-    delta = np.abs(np.asarray(expected.convert("RGB"), dtype=np.int16) - np.asarray(Image.open(out).convert("RGB"), dtype=np.int16))
-    check(float((delta.max(axis=2) > 3).mean()) < 0.001, "rendered prefab matches the exported reconstruction")
+    check(render_difference(unity_exe, prefab, package, "preview.png") < 0.001, "rendered prefab matches the exported reconstruction")
+
+    # Sprites the project already has in other sizes: one twice as large with a margin, one nine-sliced and shorter.
+    # The slice lines lie inside the flat centre, since stretching blends colours that meet on a line.
+    sized = WORK / "sized_export"
+    large = Image.new("RGBA", (90, 54))
+    large.paste(frame((40, 24)).resize((80, 48), Image.Resampling.NEAREST), (10, 6))
+    place_sprite("Assets/UI/Common/Large.png", large, "a1" * 16)
+    place_sprite("Assets/UI/Common/Frame.png", frame((40, 40)), "b2" * 16, (12, 12, 12, 12))
+    configure(sized, "l_81", reuse="Assets/UI/Common/Large.png", name="Small")
+    configure(sized, "l_82", reuse="Assets/UI/Common/Frame.png", name="Wide")
+    plan, manifest = apply(unity_exe, sized, "UISized", "Sized")
+    check(plan["summary"]["reuse"] == 2 and plan["summary"]["create"] == 1, "sprites of another size are reused")
+    check(render_difference(unity_exe, manifest["prefab"]["path"], sized, "sized.png") < 0.001, "reused sprites cover the same place as the design")
+
+    # Reskin: the page's nine-sliced panel receives larger art from another package.
+    target = next(a["path"] for a in json.loads((PROJECT / "Assets/Editor/AutoUI/Manifests/UIPage.json").read_text(encoding="utf-8"))["assets"]
+                  if a["nodeIds"] == ["l_30"])
+    before, old_meta = guid(target), (PROJECT / (target + ".meta")).read_text(encoding="utf-8")
+    reskin = WORK / "other_export"
+    configure(reskin, "l_10", replace=target)
+    plan, manifest = apply(unity_exe, reskin, "UIReskin", "Page", prefab=False)
+    meta = (PROJECT / (target + ".meta")).read_text(encoding="utf-8")
+    replaced = next(a for a in plan["assets"] if a["action"] == "replace")
+    check((PROJECT / target).read_bytes() == (reskin / replaced["source"]).read_bytes() and guid(target) == before,
+          "replacing a file changes its pixels and keeps its GUID")
+    check("spriteBorder: {x: 3, y: 6, z: 5, w: 4}" in meta, "replacing a file keeps its nine-slice")
+    check("maxTextureSize: 64\n" in old_meta and "maxTextureSize: 512\n" in meta, "a larger image raises the texture size limit")
+    check(any(a["path"] == target and a.get("replaced") for a in manifest["assets"]), "the replaced file is registered as the project's own")
+    check(replaced["usedBy"] == [prefab], "the plan lists the prefabs that use the file")
 
     (WORK / "result.json").write_text(json.dumps({"passed": all(c["ok"] for c in checks), "checks": checks}, indent=2), encoding="utf-8")
     print(f"{sum(c['ok'] for c in checks)}/{len(checks)} checks passed")

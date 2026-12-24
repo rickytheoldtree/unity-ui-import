@@ -16,8 +16,10 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from . import __version__
+from .matching import (MAX_ENLARGE, box_size, comparison_sheet, find_matches, fit_rect, same_proportions,
+                       signature)
 from .package_io import ExportError, file_sha256, read_json, safe_file, write_json
-from .resources import perceptual_hash, pixel_digest
+from .resources import pixel_digest
 
 PROFILE_KEYS = {"schemaVersion", "name", "canvas", "library", "placement", "naming", "textureImport",
                 "prefab", "manifest", "postImport", "validators", "integration"}
@@ -26,7 +28,10 @@ DEFAULT_NAME = re.compile(r"(图层|layer|组|group|矩形|rectangle|圆角矩�
                           r"多边形|polygon|直线|line|路径|path)?\s*\d*", re.IGNORECASE)
 COPY_SUFFIX = re.compile(r"(\s*(拷贝|副本|copy)(\s*\d+)?|\s*\(\d+\))+$", re.IGNORECASE)
 INVALID_FILE_CHARS = re.compile(r"[\\/:*?\"<>|\s]+")
-NEAR_DISTANCE = 4
+# Raised when index entries gain fields, so older caches are rebuilt.
+INDEX_VERSION = 2
+# Text assets that can hold a reference to a sprite. Sprite atlases list folders and textures, not uses.
+REFERENCE_SUFFIXES = {".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".anim", ".playable"}
 
 
 def load_profile(project: Path, profile_path: Path) -> dict:
@@ -93,7 +98,7 @@ def index_library(project: Path, folders: list[str], cache_file: Path | None = N
             if relative in index:
                 continue
             stat, meta_stat = path.stat(), meta_path.stat()
-            stamp = [stat.st_size, stat.st_mtime_ns, meta_stat.st_mtime_ns]
+            stamp = [INDEX_VERSION, stat.st_size, stat.st_mtime_ns, meta_stat.st_mtime_ns]
             entry = cache.get(relative)
             if not entry or entry.get("stamp") != stamp:
                 meta = _read_meta(meta_path)
@@ -103,7 +108,7 @@ def index_library(project: Path, folders: list[str], cache_file: Path | None = N
                     with Image.open(path) as image:
                         digest, _ = pixel_digest(image)
                         entry = {"stamp": stamp, "size": list(image.size), "contentSha256": digest,
-                                 "perceptualHash": perceptual_hash(image), "fileSha256": file_sha256(path), **meta}
+                                 "fileSha256": file_sha256(path), **(signature(image) or {}), **meta}
                 except OSError:
                     continue
             index[relative] = entry
@@ -111,6 +116,19 @@ def index_library(project: Path, folders: list[str], cache_file: Path | None = N
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         cache_file.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
     return index
+
+
+def find_references(project: Path, guids: set[str]) -> dict[str, list[str]]:
+    """Project files that mention each GUID."""
+    found: dict[str, list[str]] = {guid: [] for guid in guids}
+    for path in sorted((project / "Assets").rglob("*")):
+        if path.suffix not in REFERENCE_SUFFIXES or not path.is_file():
+            continue
+        data = path.read_bytes()
+        for guid in guids:
+            if guid.encode("ascii") in data:
+                found[guid].append(path.relative_to(project).as_posix())
+    return found
 
 
 def _default_cache(project: Path) -> Path:
@@ -187,9 +205,22 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
 
     nodes = {node["id"]: node for node in layout["nodes"]}
     taken = {path.lower() for path in index} | {path.lower() for path in owned}
-    planned_paths = set()
     used_owned = set()
     assets = []
+    # Files about to receive new pixels must not be matched, reused or updated by any other image.
+    replaced_by: dict[str, set[str]] = {}
+    for record in layout["assets"]:
+        for node_id in record["nodeIds"]:
+            if nodes[node_id].get("replace"):
+                replaced_by.setdefault(nodes[node_id]["replace"], set()).add(record["id"])
+    planned_paths = set(replaced_by)
+    match_index = {path: entry for path, entry in index.items() if path not in replaced_by}
+    other_pages = {}
+    if replaced_by:
+        for path in project.glob(_expand(profile["manifest"], {**values, "page": "*"})):
+            if path != manifest_file:
+                for item in read_json(path).get("assets", []):
+                    other_pages.setdefault(item["path"], []).append(path.stem)
 
     def free_path(folder, base):
         path, counter = f"{folder}/{base}.png", 2
@@ -198,6 +229,72 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
             path, counter = f"{folder}/{base}_{counter}.png", counter + 1
         planned_paths.add(path)
         return path
+
+    def replace_file(entry, path):
+        """Write the image over an existing project file: same GUID, same import settings, every reference kept."""
+        old, node_ids, wanted = index[path], entry["nodeIds"], entry["importBorder"]
+        # Without a border of its own the image keeps the file's border.
+        entry["importBorder"] = wanted if wanted and any(wanted) else None
+        same = old["contentSha256"] == entry["contentSha256"] and entry["importBorder"] in (None, old["border"])
+        entry.update(action="keep" if same else "replace", path=path, guid=old["guid"], projectFileSha256=old["fileSha256"],
+                     previousSize=old["size"])
+        if path not in owned or owned[path].get("replaced"):
+            # Not created by this tool, so later plans must not delete or rename it.
+            entry["replaced"] = True
+        if path in owned:
+            used_owned.add(path)
+        size = [entry["width"], entry["height"]]
+        if old["size"] != size:
+            issue("warning", "REPLACE_SIZE", f"新图 {size[0]}×{size[1]} 与原文件 {old['size'][0]}×{old['size'][1]} 尺寸不同；引用它的节点不会自动改尺寸，需要在预制体里核对。", node_ids, path)
+        left, top, right, bottom = entry["importBorder"] or old["border"]
+        if left + right > size[0] or top + bottom > size[1]:
+            issue("error", "REPLACE_BORDER", "原文件的九宫格超出新图尺寸；请在页面配置中为该节点写新的 border。", node_ids, path)
+        for page_name in other_pages.get(path, []):
+            issue("warning", "REPLACE_OTHER_PAGE", f"该文件登记在页面 {page_name} 名下，替换会同时改变那个页面。", node_ids, path)
+        others = {other: item for other, item in match_index.items() if other != path}
+        elsewhere = [other for other in by_content.get(entry["contentSha256"], []) if other in others and others[other]["sprite"]]
+        if not elsewhere:
+            with Image.open(safe_file(package, entry["source"])) as image:
+                elsewhere = [match["path"] for match in find_matches(image, others, project) if match["identical"]]
+        if elsewhere:
+            issue("warning", "REPLACE_DUPLICATE", f"项目里已有同款 {elsewhere[0]}；直接引用它可以少一张图。", node_ids, path)
+
+    def fit_reused(entry, source_file, candidate):
+        """Place a project sprite of another size where the exported image was drawn."""
+        with Image.open(source_file) as image:
+            own = signature(image)
+        if own is None:
+            issue("error", "REUSE_INVALID", "切图没有可见内容，无法与复用素材对齐。", entry["nodeIds"], entry["path"])
+            return
+        size, other = box_size(own["body"]), box_size(candidate["body"])
+        scale = (size[0] * size[1] / (other[0] * other[1])) ** 0.5
+        even = same_proportions(size, other)
+        border = candidate["border"] if any(candidate["border"]) else entry["importBorder"] or [0, 0, 0, 0]
+        if border[0] + border[2] > candidate["size"][0] or border[1] + border[3] > candidate["size"][1]:
+            border = [0, 0, 0, 0]
+        # An evenly scaled copy looks right only when scaled whole; slicing would keep its corners at the old size.
+        sliced = any(border) and not (even and not 1 / MAX_ENLARGE <= scale <= MAX_ENLARGE)
+        entry["borders"] = {node_id: border if sliced else [0, 0, 0, 0] for node_id in entry["nodeIds"]}
+        entry["rects"] = {node_id: fit_rect(nodes[node_id]["rect"], own, candidate, sliced) for node_id in entry["nodeIds"]}
+        entry["sliced"] = sliced
+        if not sliced and not even:
+            issue("warning", "REUSE_STRETCHED", "复用素材的宽高比不同且没有九宫格，会被拉伸变形；请给项目素材设置九宫格或另选素材。", entry["nodeIds"], entry["path"])
+        elif not sliced and scale > MAX_ENLARGE:
+            issue("warning", "REUSE_ENLARGED", f"复用素材需要放大到 {scale:.2f} 倍，可能发虚。", entry["nodeIds"], entry["path"])
+
+    def report_near(near, node_ids, declined):
+        allowed = [match for match in near if match["identical"]
+                   and any(_inside(match["path"], scope) for scope in reuse_scopes)]
+        best = (allowed or near)[0]
+        detail = f"相似度 {best['similarity']:.1%}，新图是它的 {best['scale']:g} 倍大小；对比图见与计划同名的 .compare.png。"
+        if declined:
+            issue("info", "NEAR_MATCH", "页面配置已决定新建，不复用相近素材。" + detail, node_ids, best["path"])
+        elif allowed:
+            issue("error", "REUSE_DECISION", "项目里已有同款素材，请在页面配置中决定：reuse 写它的路径表示复用，写 false 表示仍然新建。" + detail, node_ids, best["path"])
+        elif best["identical"]:
+            issue("warning", "CROSS_SCOPE_DUPLICATE", "其他模块已有同款素材；跨模块共用的素材建议移到 Shared 后复用。" + detail, node_ids, best["path"])
+        else:
+            issue("info", "NEAR_MATCH", "项目中有相近的素材，看过对比图后可在页面配置中改为复用。" + detail, node_ids, best["path"])
 
     for record in layout["assets"]:
         node_ids = record["nodeIds"]
@@ -212,24 +309,36 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
         distinct = {tuple(border) for border in borders.values()}
         import_border = list(distinct.pop()) if len(distinct) == 1 else None
         if import_border is None:
-            issue("warning", "BORDER_CONFLICT", "同一张图在不同节点使用不同九宫格，将生成不进图集的 Sprite 变体。", node_ids)
+            issue("warning", "BORDER_CONFLICT", "同一张图在不同节点使用不同九宫格，" + ("将生成不进图集的 Sprite 变体。" if prefab else "只导入素材时不会设置九宫格。"), node_ids)
         semantic = next((name for name in names if name and not meaningless_name(name)), "")
         entry = {"resourceId": record["id"], "source": source, "sourceSha256": file_sha256(source_file),
                  "contentSha256": record["contentSha256"], "width": record["width"], "height": record["height"],
                  "nodeIds": node_ids, "names": names, "borders": borders, "importBorder": import_border}
-        matches = by_content.get(record["contentSha256"], [])
+        matches = [path for path in by_content.get(record["contentSha256"], []) if path not in replaced_by]
         sprites = [path for path in matches if index[path]["sprite"]]
         own = next((path for path in sprites if path in owned), None)
-        # The page config may choose a visually identical project sprite that differs only in rounding.
-        chosen = {nodes[node_id].get("reuse") for node_id in node_ids} - {None}
+        chosen = {nodes[node_id].get("reuse") for node_id in node_ids} - {None, False}
+        targets = {nodes[node_id].get("replace") for node_id in node_ids} - {None}
+        if targets:
+            target = sorted(targets)[0]
+            if len(targets) > 1 or chosen or len(replaced_by[target]) > 1 or not index.get(target, {}).get("sprite"):
+                issue("error", "REPLACE_INVALID", "要替换的素材不存在、不在档案的素材范围内或不是单张 Sprite，或者新图与旧素材不是一对一。", node_ids, target)
+            else:
+                replace_file(entry, target)
+                assets.append(entry)
+                continue
+        # The page config may choose a project sprite that shows the same picture.
         if chosen:
             target = chosen.pop() if len(chosen) == 1 else None
-            candidate = index.get(target) if target else None
-            if candidate is None or not candidate["sprite"] or candidate["size"] != [record["width"], record["height"]]:
-                issue("error", "REUSE_INVALID", "页面配置指定的复用素材不存在、不是单张 Sprite、尺寸不同，或同一张图指定了多个目标。", node_ids, target or "")
+            candidate = match_index.get(target) if target else None
+            if candidate is None or not candidate["sprite"] or not candidate.get("body"):
+                issue("error", "REUSE_INVALID", "页面配置指定的复用素材不存在、不是单张 Sprite、没有可见内容、正要被替换，或同一张图指定了多个目标。", node_ids, target or "")
             else:
-                entry.update(action="reuse", path=target, guid=candidate["guid"], projectFileSha256=candidate["fileSha256"])
+                entry.update(action="reuse", byConfig=True, path=target, guid=candidate["guid"],
+                             projectFileSha256=candidate["fileSha256"])
                 issue("info", "REUSE_BY_CONFIG", "按页面配置复用项目素材（像素不完全一致）。", node_ids, target)
+                if candidate["size"] != [record["width"], record["height"]]:
+                    fit_reused(entry, source_file, candidate)
                 assets.append(entry)
                 continue
         reusable = sorted((path for path in sprites if any(_inside(path, scope) for scope in reuse_scopes)),
@@ -238,7 +347,10 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
             path = own or reusable[0]
             entry.update(action="keep" if own else "reuse", path=path, guid=index[path]["guid"],
                          projectFileSha256=index[path]["fileSha256"])
-            if own and PurePosixPath(own).stem.startswith(f"{page}_"):
+            replaced = bool(own and owned[own].get("replaced"))
+            if replaced:
+                entry["replaced"] = True
+            if own and not replaced and PurePosixPath(own).stem.startswith(f"{page}_"):
                 # A temporary name is replaced once the page config names the node; moving keeps the GUID.
                 if semantic and _file_name(semantic):
                     entry["renameTo"] = free_path(str(PurePosixPath(own).parent), _file_name(semantic))
@@ -247,7 +359,11 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
             if own:
                 used_owned.add(own)
             if import_border and any(import_border) and index[path]["border"] != import_border:
-                issue("warning", "BORDER_MISMATCH", "复用素材的九宫格与需要的不同，将生成 Sprite 变体。", node_ids, path)
+                if own:
+                    # The page's own file takes the new nine-slice; its pixels stay the same.
+                    entry["action"] = "replace" if replaced else "update"
+                else:
+                    issue("warning", "BORDER_MISMATCH", "复用素材的九宫格与需要的不同，" + ("将生成 Sprite 变体。" if prefab else "只导入素材时不会改动它。"), node_ids, path)
             assets.append(entry)
             continue
         for path in sprites:
@@ -255,30 +371,45 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
         for path in matches:
             if not index[path]["sprite"]:
                 issue("info", "MATCH_NOT_SPRITE", "项目中已有相同像素的图片，但导入类型不是单张 Sprite，未复用。", node_ids, path)
-        if not matches:
-            with Image.open(source_file) as image:
-                fingerprint = perceptual_hash(image)
-            for path, candidate in index.items():
-                width, height = candidate["size"]
-                if (candidate["sprite"] and abs(width - record["width"]) <= max(2, record["width"] * 0.1)
-                        and abs(height - record["height"]) <= max(2, record["height"] * 0.1)
-                        and bin(int(candidate["perceptualHash"], 16) ^ int(fingerprint, 16)).count("1") <= NEAR_DISTANCE):
-                    issue("info", "NEAR_MATCH", "项目中有外观接近的素材，可在页面配置中决定是否改为复用。", node_ids, path)
         # Content changed for nodes that already own a file: update that file so its GUID survives.
         previous = None if adopting else next((path for path, owned_entry in owned.items()
                          if path not in used_owned and set(owned_entry.get("nodeIds", [])) & set(node_ids)
                          and path not in planned_paths), None)
+        if previous and owned[previous].get("replaced") and index.get(previous, {}).get("sprite"):
+            replace_file(entry, previous)
+            planned_paths.add(previous)
+            assets.append(entry)
+            continue
+        if not matches and not previous:
+            with Image.open(source_file) as image:
+                near = find_matches(image, match_index, project)
+            if near:
+                entry["matches"] = near
+                report_near(near, node_ids, any(nodes[node_id].get("reuse") is False for node_id in node_ids))
         folder = single_folder if record["width"] * record["height"] >= single_area else atlas_folder
         if previous:
             used_owned.add(previous)
             planned_paths.add(previous)
-            entry.update(action="update", path=previous, guid=owned[previous].get("guid", ""),
+            entry.update(action="update", previousSize=index.get(previous, {}).get("size"), path=previous, guid=owned[previous].get("guid", ""),
                          projectFileSha256=file_sha256(project / previous) if (project / previous).is_file() else None)
         else:
             if not semantic:
                 issue("warning", "NAME_UNCLEAR", "源图层名没有含义（如“图层 32”），已使用临时文件名；请在页面配置中为节点命名。", node_ids)
             entry.update(action="create", path=free_path(folder, _file_name(semantic) or f"{page}_{node_ids[0]}"))
         assets.append(entry)
+    replacements = [entry for entry in assets if entry["action"] == "replace"]
+    if replacements:
+        references = find_references(project, {entry["guid"] for entry in replacements})
+        for entry in replacements:
+            entry["usedBy"] = references[entry["guid"]]
+            if len(entry["usedBy"]) > 1:
+                shown = "、".join(PurePosixPath(path).name for path in entry["usedBy"][:5])
+                issue("warning", "REPLACE_SHARED", f"该文件被 {len(entry['usedBy'])} 个资源引用（{shown}{' 等' if len(entry['usedBy']) > 5 else ''}），替换后都会变。",
+                      entry["nodeIds"], entry["path"])
+    if not prefab:
+        # Nine-slice variants exist only for the generated prefab; sprites alone carry the border of their own file.
+        for entry in assets:
+            entry["borders"] = {node_id: [0, 0, 0, 0] for node_id in entry["nodeIds"]}
     for entry in assets:
         entry["atlas"] = any(_inside(entry["path"], folder) for folder in collected)
     created_small = [entry for entry in assets if entry["action"] in ("create", "update") and _inside(entry["path"], atlas_folder)]
@@ -300,7 +431,9 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     for path, entry in unused:
         if not (project / path).is_file():
             continue
-        if adopting:
+        if entry.get("replaced"):
+            issue("info", "ORPHAN", "换皮时替换过的项目原有文件，本次不再使用；它不是本工具创建的，不会自动删除。", entry.get("nodeIds", []), path)
+        elif adopting:
             # The old design's files may still be referenced by the panel; deleting them needs a look first.
             issue("info", "ORPHAN", "旧稿登记、本次不再使用的文件；确认面板不再引用后，下次生成计划时用 --prune 删除。", path=path)
         elif prune:
@@ -312,7 +445,9 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
     issues.sort(key=lambda item: order[item["severity"]])
     actions = [entry["action"] for entry in assets]
     renames = sum("renameTo" in entry for entry in assets)
-    plan = {"schemaVersion": 1, "planId": uuid.uuid4().hex, "generator": f"auto-ui/{__version__}",
+    # Version 2 needs a Unity package that can place a reused sprite of another size or keep a replaced file's settings.
+    version = 2 if replacements or (prefab and any("rects" in entry for entry in assets)) else 1
+    plan = {"schemaVersion": version, "planId": uuid.uuid4().hex, "generator": f"auto-ui/{__version__}",
             "project": str(project), "package": str(package), "page": page, "module": module,
             "documentId": layout["documentId"], "profile": profile_path.relative_to(project).as_posix(),
             "inputs": {"layoutSha256": file_sha256(layout_path), "profileSha256": file_sha256(profile_path),
@@ -320,7 +455,7 @@ def make_plan(package: str | Path, project: str | Path, profile_path: str | Path
             "prefab": prefab_path if prefab else None, "manifest": manifest_path, "delete": deletions,
             "textureImport": profile.get("textureImport", {}),
             "postImport": profile.get("postImport", []), "validators": profile.get("validators", []),
-            "summary": {action: actions.count(action) for action in ("create", "update", "reuse", "keep")}
+            "summary": {action: actions.count(action) for action in ("create", "update", "replace", "reuse", "keep")}
                        | {"rename": renames, "delete": len(deletions), "errors": sum(i["severity"] == "error" for i in issues),
                           "warnings": sum(i["severity"] == "warning" for i in issues)},
             "assets": assets, "issues": issues}
@@ -331,17 +466,44 @@ def write_plan(plan: dict, destination: str | Path | None = None) -> Path:
     destination = Path(destination) if destination else Path(plan["package"]) / "import-plan.json"
     write_json(destination, plan)
     destination.with_suffix(".html").write_text(_plan_html(plan, destination.parent), encoding="utf-8")
+    rows = comparisons(plan)
+    sheet = destination.with_suffix(".compare.png")
+    if rows:
+        comparison_sheet(rows, sheet)
+    else:
+        sheet.unlink(missing_ok=True)
     return destination
 
 
+def comparisons(plan: dict) -> list[tuple[str, Path, Path]]:
+    """Pairs worth looking at: near matches awaiting a decision, sprites reused by config and files to be replaced."""
+    package, project, rows = Path(plan["package"]), Path(plan["project"]), []
+    for entry in plan["assets"]:
+        nodes, source = ",".join(entry["nodeIds"][:3]), package / entry["source"]
+        for match in entry.get("matches", []):
+            rows.append((f"{nodes}  {'同款' if match['identical'] else '近似'} {match['similarity']:.1%} ×{match['scale']}  {match['path']}",
+                         source, project / match["path"]))
+        if entry["action"] == "replace":
+            rows.append((f"{nodes}  替换  {entry['path']}", source, project / entry["path"]))
+        elif entry["action"] == "reuse" and entry.get("byConfig"):
+            rows.append((f"{nodes}  复用  {entry['path']}", source, project / entry["path"]))
+    return rows
+
+
 def _plan_html(plan: dict, base: Path) -> str:
-    labels = {"create": "新建", "update": "更新", "reuse": "复用已有", "keep": "保持"}
+    labels = {"create": "新建", "update": "更新", "replace": "替换旧图", "reuse": "复用已有", "keep": "保持"}
     severity = {"error": "错误", "warning": "警告", "info": "提示"}
     package = Path(plan["package"])
     rows = []
     for entry in plan["assets"]:
         image = (package / entry["source"]).resolve().as_uri()
-        rows.append(f"<tr><td><img src='{image}'></td><td>{labels[entry['action']]}</td>"
+        project = Path(plan["project"])
+        shown = [(match["path"], f"{match['similarity']:.1%} ×{match['scale']:g}") for match in entry.get("matches", [])]
+        if entry["action"] == "replace" or entry.get("byConfig"):
+            shown.append((entry["path"], "原文件" if entry["action"] == "replace" else "复用"))
+        beside = "".join(f"<figure><img src='{(project / path).as_uri()}'><figcaption>{html.escape(path)}<br>{note}</figcaption></figure>"
+                         for path, note in shown)
+        rows.append(f"<tr><td><img src='{image}'></td><td>{beside}</td><td>{labels[entry['action']]}</td>"
                     f"<td>{html.escape(entry['path'])}{' → ' + html.escape(entry['renameTo']) if 'renameTo' in entry else ''}</td><td>{entry['width']}×{entry['height']}</td>"
                     f"<td>{'是' if entry['atlas'] else '否'}</td><td>{html.escape(', '.join(entry['nodeIds']))}</td></tr>")
     issue_rows = "".join(f"<tr class='{i['severity']}'><td>{severity[i['severity']]}</td><td>{i['code']}</td>"
@@ -352,11 +514,11 @@ def _plan_html(plan: dict, base: Path) -> str:
                + "</table>") if plan["delete"] else ""
     return f"""<!doctype html><meta charset="utf-8"><title>导入计划 · {html.escape(plan['page'])}</title>
 <style>body{{font:14px system-ui,sans-serif;margin:24px;color:#222}}table{{border-collapse:collapse;width:100%;margin:12px 0 28px}}
-td,th{{border:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}}img{{max-width:96px;max-height:96px;background:#888}}
+td,th{{border:1px solid #ddd;padding:6px;text-align:left;vertical-align:top}}img{{max-width:96px;max-height:96px;background:#888}}figure{{margin:0 0 6px;font-size:12px}}
 .error td{{background:#fde8e8}}.warning td{{background:#fff6dc}}</style>
 <h1>导入计划 · {html.escape(plan['page'])}（{html.escape(plan['module'])}）</h1>
-<p>新建 {summary['create']}，更新 {summary['update']}，重命名 {summary['rename']}，复用已有 {summary['reuse']}，保持 {summary['keep']}；错误 {summary['errors']}，警告 {summary['warnings']}。
+<p>新建 {summary['create']}，更新 {summary['update']}，替换旧图 {summary['replace']}，重命名 {summary['rename']}，复用已有 {summary['reuse']}，保持 {summary['keep']}；错误 {summary['errors']}，警告 {summary['warnings']}。
 删除 {summary['delete']}。Prefab：{html.escape(plan['prefab'] or '不生成')}。有错误时 Unity 拒绝执行；输入变化后需重新生成计划。</p>
 <h2>问题</h2><table><tr><th>级别</th><th>代码</th><th>说明</th><th>节点</th><th>路径</th></tr>{issue_rows}</table>
-{deleted}<h2>素材</h2><table><tr><th>图</th><th>动作</th><th>项目路径</th><th>尺寸</th><th>进图集</th><th>节点</th></tr>{''.join(rows)}</table>
+{deleted}<h2>素材</h2><table><tr><th>图</th><th>项目里的对照图</th><th>动作</th><th>项目路径</th><th>尺寸</th><th>进图集</th><th>节点</th></tr>{''.join(rows)}</table>
 """
