@@ -12,10 +12,10 @@ from psd_tools import PSDImage
 from psd_tools.api.layers import PixelLayer
 from psd_tools.constants import Tag
 
-from auto_ui.exporter import export_psd
-from auto_ui.resources import ResourceStore
-from auto_ui.photoshop import finalize_job, prepare_job
-from auto_ui.source_tree import SourceContext, _has_warp, map_render, smart_transform
+from unity_ui_import.exporter import export_psd
+from unity_ui_import.resources import ResourceStore
+from unity_ui_import.photoshop import finalize_job, prepare_job
+from unity_ui_import.source_tree import SourceContext, _has_warp, map_render, smart_transform
 from test_exporter import pixel
 
 
@@ -110,7 +110,7 @@ class SmartObjectTests(unittest.TestCase):
         self.assertIsNone(smart_transform((0, 0, 10, 1, 10, 10, 0, 10), (10, 10), (1, 1, 0, 0)))
 
     def test_two_level_smart_objects_keep_distinct_source_paths(self):
-        from auto_ui.source_tree import SourceTree
+        from unity_ui_import.source_tree import SourceTree
         inner, data = embedded_fixture()
         middle = PSDImage.new("RGBA", (60, 60), color=(0, 0, 0, 0))
         smart(middle, inner, data, 200, 5, 6, 2)

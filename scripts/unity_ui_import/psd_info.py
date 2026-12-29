@@ -1,0 +1,181 @@
+"""Read a PSD without rendering it: what layers it holds, and what changed between two versions."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+from .exporter import _effectful, _render, _text, open_document
+from .matching import body_box, compare
+from .sheet import label_font
+from .source_tree import SourceTree, revealed
+
+
+def _tree(psd, depth: int) -> SourceTree:
+    return SourceTree(psd, depth, {}, lambda *_, **__: None, lambda _: None)
+
+
+def _embedded_size(layer) -> str:
+    """Size of a smart object's own content, read from its file header."""
+    try:
+        smart = layer.smart_object
+        if smart.kind != "data":
+            return "链接文件"
+        data = smart.data
+    except (ValueError, AttributeError):
+        return ""
+    if data[:4] == b"8BPS":
+        return f"{int.from_bytes(data[18:22], 'big')}×{int.from_bytes(data[14:18], 'big')}"
+    if data[:4] == b"\x89PNG":
+        return f"{int.from_bytes(data[16:20], 'big')}×{int.from_bytes(data[20:24], 'big')}"
+    return smart.detected_filetype or ""
+
+
+def describe_psd(source: str | Path, smart_depth: int = 0) -> str:
+    """The layer tree as text, one line per layer, hidden ones included."""
+    source, psd = open_document(source)
+    tree = _tree(psd, smart_depth)
+    lines, hidden = [], tree.hidden()
+
+    def walk(nodes, level):
+        # Photoshop lists the front layer first.
+        for node in reversed(nodes):
+            layer = node.layer
+            left, top, right, bottom = (round(value) for value in node.box)
+            notes = [] if layer.visible else ["隐藏"]
+            if layer.kind == "smartobject":
+                size = _embedded_size(layer)
+                notes.append("智能对象" + (f" 原始 {size}" if size else ""))
+            elif layer.kind not in ("pixel", "group"):
+                notes.append({"type": "文字", "shape": "形状"}.get(layer.kind, layer.kind))
+            if layer.kind == "type":
+                text = _text(layer)
+                notes.append(json.dumps(text["content"], ensure_ascii=False) + f" {text['font']} {text['fontSize']:g}")
+            if layer.opacity != 255:
+                notes.append(f"不透明度 {layer.opacity / 255:.0%}")
+            if layer.blend_mode.name not in ("NORMAL", "PASS_THROUGH"):
+                notes.append("混合 " + layer.blend_mode.name)
+            if layer.clipping:
+                notes.append("剪贴层")
+            if layer.has_mask() or layer.has_vector_mask():
+                notes.append("蒙版")
+            if _effectful(layer):
+                notes.append("效果 " + "/".join(type(effect).__name__ for effect in layer.effects if effect.enabled))
+            lines.append(f"{'  ' * level}{node.id}  {layer.name}{'/' if layer.is_group() else ''}  "
+                         f"{left},{top} {right - left}×{bottom - top}" + (f"  [{'；'.join(notes)}]" if notes else ""))
+            walk(node.children, level + 1)
+    walk(tree.children, 0)
+    head = [f"{source.name}：{psd.width}×{psd.height}，{len(tree.raw)} 个图层。每行：ID  名称  x,y 宽×高（画布像素，左上角为原点），前面的图层在上。"]
+    if hidden:
+        head.append(f"普通导出不含 {len(hidden)} 处隐藏内容：" + "、".join(f"{node.id} {node.layer.name}" for node in hidden)
+                    + "。要单独取图用 export --layers 或 --hidden，要导出另一个状态用 export --show/--hide。")
+    return "\n".join(head + lines)
+
+
+def _digest(layer) -> str:
+    """Identity of what a layer draws, from the stored data; no rendering."""
+    digest = hashlib.sha256()
+    if layer.kind == "smartobject":
+        try:
+            smart = layer.smart_object
+            digest.update(smart.data if smart.kind == "data" else smart.filename.encode())
+            digest.update(repr(smart.transform_box).encode())
+        except (ValueError, AttributeError):
+            pass
+    for channel in getattr(layer, "_channels", None) or []:
+        digest.update(channel.data)
+    return digest.hexdigest()
+
+
+def _facts(node) -> dict:
+    layer = node.layer
+    return {"name": layer.name, "path": " / ".join(node.names), "rect": [round(value) for value in node.box],
+            "visible": bool(layer.visible), "opacity": layer.opacity, "blend": layer.blend_mode.name,
+            "effects": sorted(repr(effect) for effect in layer.effects if effect.enabled) if _effectful(layer) else [],
+            "text": layer.text if layer.kind == "type" else None, "pixels": None if layer.is_group() else _digest(layer)}
+
+
+def diff_psd(old: str | Path, new: str | Path, output: str | Path | None = None) -> dict:
+    """Layers added, removed or changed in a new version of a PSD.
+
+    Layers are paired by Photoshop's layer ID, which survives "save as"; what is left is paired by its name and group."""
+    documents = [open_document(path)[1] for path in (old, new)]
+    before, after = ({node.id: node for node in _tree(psd, 0).raw} for psd in documents)
+    # A rebuilt file numbers its layers anew, so equal IDs only count when the name or the content agrees.
+    pairs = {}
+    facts = [{key: _facts(node) for key, node in side.items()} for side in (before, after)]
+    for key in before.keys() & after.keys():
+        first, second = facts[0][key], facts[1][key]
+        if first["name"] == second["name"] or (first["pixels"] and first["pixels"] == second["pixels"]):
+            pairs[key] = key
+    for match in ("path", "pixels"):
+        free = {}
+        for key in after.keys() - set(pairs.values()):
+            free.setdefault(facts[1][key][match], []).append(key)
+        for key in sorted(before.keys() - pairs.keys()):
+            value = facts[0][key][match]
+            if value and len(free.get(value, [])) == 1:
+                pairs[key] = free.pop(value)[0]
+    labels = {"name": "改名", "rect": "位置或尺寸", "visible": "显隐", "opacity": "不透明度", "blend": "混合模式",
+              "effects": "效果", "text": "文字", "pixels": "画面"}
+    changed = []
+    for key, other in pairs.items():
+        first, second = facts[0][key], facts[1][other]
+        # A group's box only follows its children.
+        fields = [field for field in labels if first[field] != second[field] and not (field == "rect" and before[key].layer.is_group())]
+        if fields:
+            changed.append({"old": key, "new": other, "name": second["path"], "changes": [labels[field] for field in fields],
+                            **{field: [first[field], second[field]] for field in fields if field not in ("pixels", "effects")}})
+    order = {key: number for number, key in enumerate(after)}
+    changed.sort(key=lambda entry: order[entry["new"]])
+    result = {"old": str(old), "new": str(new), "canvas": [list(psd.size) for psd in documents],
+              "added": [{"new": key, "name": facts[1][key]["path"], "rect": facts[1][key]["rect"], "visible": facts[1][key]["visible"]}
+                        for key in after if key not in pairs.values()],
+              "removed": [{"old": key, "name": facts[0][key]["path"], "rect": facts[0][key]["rect"], "visible": facts[0][key]["visible"]}
+                          for key in before if key not in pairs],
+              "changed": []}
+    # Saving a file again rewrites text and smart object pixels, so only a visible difference counts.
+    rows, real = [], []
+    for entry in changed:
+        if {"画面", "效果", "文字"} & set(entry["changes"]) and not after[entry["new"]].layer.is_group():
+            images = [_picture(before[entry["old"]]), _picture(after[entry["new"]])]
+            error = compare(*images)[0] if all(images) and all(body_box(image) for image in images) else float(images[0] != images[1])
+            if error <= 0.01:
+                entry["changes"] = [change for change in entry["changes"] if change not in ("画面", "效果")]
+            else:
+                entry["visualDifference"] = round(error, 4)
+                rows.append((f"{entry['old']} → {entry['new']}  {entry['name']}", images))
+        if entry["changes"]:
+            real.append(entry)
+    result["changed"] = real
+    for entry in result["added"] if output else []:
+        if not after[entry["new"]].layer.is_group():
+            rows.append((f"新增 {entry['new']}  {entry['name']}", [None, _picture(after[entry["new"]])]))
+    if output and rows:
+        _sheet(rows, Path(output))
+        result["sheet"] = str(output)
+    return result
+
+
+def _picture(node) -> Image.Image | None:
+    with revealed(node.layer):
+        return _render(node.layer, node.context.document)[0]
+
+
+def _sheet(rows, output: Path):
+    """Old and new picture of each changed layer, side by side."""
+    tile, label, gap, columns = 200, 22, 8, 3
+    width, height = 2 * tile + 3 * gap, tile + label + gap
+    sheet = Image.new("RGB", (columns * width, -(-len(rows) // columns) * height), (118, 118, 140))
+    draw, font = ImageDraw.Draw(sheet), label_font(13)
+    for number, (title, images) in enumerate(rows):
+        left, top = number % columns * width + gap, number // columns * height
+        draw.text((left, top + 3), title[:42], fill=(255, 255, 255), font=font)
+        for column, image in enumerate(images):
+            if image is not None:
+                image.thumbnail((tile, tile))
+                sheet.paste(image, (left + column * (tile + gap), top + label), image)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(output)

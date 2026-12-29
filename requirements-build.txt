@@ -1,2 +1,0 @@
-psd-tools[composite]==1.26.0
-pyinstaller==6.22.3

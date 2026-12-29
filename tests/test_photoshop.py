@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from auto_ui.exporter import ExportError, export_psd
-from auto_ui.photoshop import finalize_job, prepare_job
+from unity_ui_import.exporter import ExportError, export_psd
+from unity_ui_import.photoshop import finalize_job, prepare_job
 from test_exporter import make_fixture
 
 
@@ -18,7 +18,7 @@ class NativeJobTests(unittest.TestCase):
             export_psd(source, output)
             script = prepare_job(output, all_nodes=True)
             self.assertTrue(script.exists())
-            self.assertNotIn("/*AUTO_UI_PLAN*/", script.read_text(encoding="utf-8"))
+            self.assertNotIn("/*PLAN*/", script.read_text(encoding="utf-8"))
             layout = json.loads((output / "layout.json").read_text(encoding="utf-8"))
             nodes = []
             for node in layout["nodes"]:
@@ -83,7 +83,7 @@ class NativeJobTests(unittest.TestCase):
             export_psd(source, output)
             layout = json.loads((output / "layout.json").read_text(encoding="utf-8"))
             self.assertTrue(all(node["nativeReasons"] == [] for node in layout["nodes"] if node["asset"]))
-            with self.assertRaisesRegex(ExportError, "无需 PS"):
+            with self.assertRaisesRegex(ExportError, "没有需要 Photoshop"):
                 prepare_job(output)
             images = [node for node in layout["nodes"] if node["asset"]]
             images[1]["nativeReasons"] = ["effects"]
