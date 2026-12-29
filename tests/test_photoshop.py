@@ -1,8 +1,11 @@
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
+
+from PIL import Image
 
 from unity_ui_import.exporter import ExportError, export_psd
 from unity_ui_import.photoshop import finalize_job, prepare_job
@@ -167,3 +170,37 @@ class SplitGroupTests(unittest.TestCase):
             script = prepare_job(root / "split", all_nodes=True)
             plan = json.loads(script.read_text(encoding="utf-8").splitlines()[1][len("var plan = "):-1])
             self.assertEqual({n["id"]: n["hideEffectsOf"] for n in plan["nodes"]}, {"l_30": [], "l_40": [20]})
+
+
+@unittest.skipUnless(os.environ.get("UI_IMPORT_TEST_PHOTOSHOP"), "opens Photoshop; set UI_IMPORT_TEST_PHOTOSHOP=1")
+class RealPhotoshopTests(unittest.TestCase):
+    def test_switched_state_isolates_layers_of_a_group_saved_hidden(self):
+        from psd_tools import PSDImage
+        from psd_tools.api.layers import Group
+        from psd_tools.constants import Tag
+        from unity_ui_import.photoshop_automation import run_photoshop
+        from test_exporter import pixel
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            psd = PSDImage.new("RGBA", (120, 80), color=(0, 0, 0, 0))
+            for number, name in ((20, "saved state"), (50, "other state")):
+                group = Group.new(psd, name)
+                group.tagged_blocks.set_data(Tag.LAYER_ID, number)
+                pixel(group, "panel", (240, 230, 210, 255), (100, 70), 5, 5, number + 1)
+                pixel(group, "icon", (20, 120, 200, 255), (20, 10), 30, 25, number + 2)
+                group.visible = number == 20
+            psd.save(root / "page.psd")
+            export_psd(root / "page.psd", root / "out", {"show": ["l_50"], "hide": ["l_20"]})
+
+            def pictures():
+                found = {}
+                for node in json.loads((root / "out/layout.json").read_text(encoding="utf-8"))["nodes"]:
+                    if node["asset"]:
+                        with Image.open(root / "out" / node["asset"]) as image:
+                            found[node["id"]] = node["rect"], image.convert("RGBA").tobytes()
+                return found
+            expected = pictures()
+            run_photoshop(root / "out", all_nodes=True)
+            self.assertEqual(set(expected), {"l_51", "l_52"})
+            for node_id, picture in pictures().items():
+                self.assertTrue(picture == expected[node_id], f"{node_id} holds more than its own layer")

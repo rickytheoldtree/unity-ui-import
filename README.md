@@ -66,7 +66,7 @@ AI 会先看清文件，再取图、查重、放进项目、搭界面、对比�
 $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。
+H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。会打开 Photoshop 的测试默认跳过，改了 `photoshop_export.jsx` 时先设 `$env:UI_IMPORT_TEST_PHOTOSHOP = 1` 再跑。
 
 ## 从 Auto UI 升级
 

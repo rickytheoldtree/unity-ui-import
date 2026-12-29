@@ -105,15 +105,14 @@
                 if (!source) { source = app.open(documentFile); ownsSource = true; }
                 work = source.duplicate("UI Import Native Export", false);
                 if (ownsSource) { source.close(SaveOptions.DONOTSAVECHANGES); source = null; ownsSource = false; }
+                // The page may be exported in another state than the one saved in the PSD. Switch before indexing:
+                // Photoshop reports every layer inside a hidden group as not visible, whatever its own switch says.
+                app.activeDocument = work;
+                if (documentPath === plan.source) for (var switched in plan.visibility)
+                    if (plan.visibility.hasOwnProperty(switched)) setVisible([Number(switched)], plan.visibility[switched]);
                 tree = index(work, "", {parent: {}, initial: {}, children: {}});
                 state = {}; touched = {};
                 for (var key in tree.initial) if (tree.initial.hasOwnProperty(key)) state[key] = tree.initial[key];
-                // The page may be exported in another state than the one saved in the PSD.
-                if (documentPath === plan.source) for (var switched in plan.visibility) if (plan.visibility.hasOwnProperty(switched)) {
-                    app.activeDocument = work;
-                    setVisible([Number(switched)], plan.visibility[switched]);
-                    state[switched] = tree.initial[switched] = plan.visibility[switched];
-                }
                 currentPath = documentPath;
             }
             app.activeDocument = work;
