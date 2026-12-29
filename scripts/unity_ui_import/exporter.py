@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import uuid
 from pathlib import Path
 from typing import Callable
@@ -38,13 +39,16 @@ def _text(layer) -> dict | None:
     result = {"content": layer.text.replace("\r", "\n"), "font": "", "fontSize": 24.0,
               "color": {"r": 1.0, "g": 1.0, "b": 1.0, "a": 1.0}, "alignment": "left", "runs": []}
     try:
+        result["transform"] = [float(v) for v in layer.transform]
+        # Free transform scales a text without touching its stored size.
+        scale = math.hypot(*result["transform"][2:4])
         paragraphs = list(layer.typesetting)
         for paragraph in paragraphs:
             for run in paragraph:
                 style = run.style
                 argb = style.fill_color or (1.0, 1.0, 1.0, 1.0)
                 entry = {"content": run.text, "font": style.font_name,
-                         "fontSize": float(style.font_size or 24),
+                         "fontSize": float(style.font_size or 24) * scale,
                          "color": {"a": float(argb[0]), "r": float(argb[1]),
                                    "g": float(argb[2]), "b": float(argb[3])}}
                 result["runs"].append(entry)
@@ -53,7 +57,6 @@ def _text(layer) -> dict | None:
         if paragraphs:
             justification = str(paragraphs[0].style.justification.name).lower()
             result["alignment"] = "center" if "center" in justification else "right" if "right" in justification else "left"
-        result["transform"] = [float(v) for v in layer.transform]
     except (AttributeError, KeyError, TypeError, ValueError, IndexError) as exc:
         result["metadataWarning"] = str(exc)
     return result

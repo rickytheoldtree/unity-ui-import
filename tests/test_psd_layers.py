@@ -2,16 +2,41 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from PIL import Image
 from psd_tools import PSDImage
 from psd_tools.api.layers import Group
 from psd_tools.constants import BlendMode, Tag
+from psd_tools.psd.descriptor import Bool, Descriptor, DescriptorBlock2, Double, Enumerated, UnitFloat
+from psd_tools.terminology import Key, Klass, Unit
 
 from unity_ui_import.exporter import export_layers, export_psd
 from unity_ui_import.package_io import ExportError
 from unity_ui_import.psd_info import describe_psd, diff_psd
+from unity_ui_import.psd_style import layer_style, style_changes
 from test_exporter import make_fixture, pixel
+
+
+def set_outline(layer, rgb, size, switch=True):
+    color = Descriptor(classID=Klass.RGBColor.value)
+    color.update({key.value: Double(value) for key, value in zip((Key.Red, Key.Green, Key.Blue), rgb)})
+    outline = Descriptor(classID=b"FrFX")
+    outline.update({b"enab": Bool(True), b"present": Bool(True), b"Sz  ": UnitFloat(size, Unit.Pixels), b"Clr ": color,
+                    b"PntT": Enumerated(typeID=b"FrFl", enum=b"SClr"), b"Styl": Enumerated(typeID=b"FStl", enum=b"OutF")})
+    effects = DescriptorBlock2(version=0, data_version=16, classID=b"null")
+    effects.update({b"masterFXSwitch": Bool(switch), b"FrFX": outline})
+    layer.tagged_blocks.set_data(Tag.OBJECT_BASED_EFFECTS_LAYER_INFO, effects)
+
+
+def text_layer(*runs, scale=1.0):
+    """A text layer as psd-tools presents it; each run is its text, size and ARGB colour."""
+    styles = [SimpleNamespace(text=text, style=SimpleNamespace(font_name="Font", font_size=size, fill_color=color)) for text, size, color in runs]
+
+    class Paragraph(list):
+        style = SimpleNamespace(justification=SimpleNamespace(name="CENTER"))
+    return SimpleNamespace(kind="type", text="".join(run[0] for run in runs), transform=(scale, 0, 0, scale, 0, 0),
+                           typesetting=[Paragraph(styles)], tagged_blocks=SimpleNamespace(get_data=lambda tag: None), effects=None)
 
 
 class LayerTests(unittest.TestCase):
@@ -130,6 +155,40 @@ class LayerTests(unittest.TestCase):
         self.assertTrue((self.root / "diff.png").is_file())
         same = diff_psd(self.source, self.source)
         self.assertEqual((same["added"], same["removed"], same["changed"]), ([], [], []))
+
+    def test_diff_names_old_and_new_effect_settings(self):
+        new = self.root / "new.psd"
+        self.edit(lambda psd: set_outline(psd[1][1], (54, 1, 94), 3))
+        self.edit(lambda psd: set_outline(psd[1][1], (69, 15, 124), 4), new)
+        entry, = diff_psd(self.source, new)["changed"]
+        self.assertEqual((entry["new"], entry["values"]), ("l_40", {"描边颜色": ["#36015E", "#450F7C"], "描边大小": [3.0, 4.0]}))
+        self.assertIn("样式", entry["changes"])
+        # An effect that went away is one entry; a switched-off list has no effects.
+        self.edit(lambda psd: set_outline(psd[1][1], (54, 1, 94), 3, switch=False), new)
+        entry, = diff_psd(self.source, new)["changed"]
+        self.assertEqual(entry["values"]["描边"][0]["颜色"], "#36015E")
+        self.assertIsNone(entry["values"]["描边"][1])
+
+    def test_layer_renamed_and_redrawn_in_place_stays_one_layer(self):
+        new = self.root / "new.psd"
+
+        def change(psd):
+            left, top, size = psd[2].left, psd[2].top, psd[2].size
+            psd[2].delete_layer()
+            pixel(psd, "隐藏 拷贝", (255, 255, 0, 255), size, left, top, 50)
+        self.edit(change, new)
+        result = diff_psd(self.source, new)
+        self.assertEqual((result["added"], result["removed"]), ([], []))
+        entry, = result["changed"]
+        self.assertEqual((entry["oldName"], entry["name"]), ("隐藏", "隐藏 拷贝"))
+        self.assertIn("画面", entry["changes"])
+
+    def test_text_settings(self):
+        dark, light = (1, 54 / 255, 1 / 255, 94 / 255), (1, 1, 1, 1)
+        old, new = layer_style(text_layer(("Music", 64, dark))), layer_style(text_layer(("Mu", 64, light), ("sic", 64, dark), scale=0.5))
+        self.assertEqual(old, {"文字": {"颜色": "#36015E", "字体": "Font", "字号": "64.0", "对齐": "center"}})
+        # Scaling a text by free transform changes its size too.
+        self.assertEqual(style_changes(old, new), {"文字颜色": ["#36015E", "#FFFFFF / #36015E"], "文字字号": ["64.0", "32.0"]})
 
 
 if __name__ == "__main__":

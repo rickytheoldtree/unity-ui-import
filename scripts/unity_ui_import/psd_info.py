@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 
 from PIL import Image, ImageDraw
+from psd_tools.api.layers import AdjustmentLayer, FillLayer
 
 from .exporter import _effectful, _render, _text, open_document
 from .matching import body_box, compare
+from .psd_style import hex_color, layer_style, style_changes
 from .sheet import label_font
 from .source_tree import SourceTree, revealed
 
@@ -52,7 +54,8 @@ def describe_psd(source: str | Path, smart_depth: int = 0) -> str:
                 notes.append({"type": "文字", "shape": "形状"}.get(layer.kind, layer.kind))
             if layer.kind == "type":
                 text = _text(layer)
-                notes.append(json.dumps(text["content"], ensure_ascii=False) + f" {text['font']} {text['fontSize']:g}")
+                notes.append(json.dumps(text["content"], ensure_ascii=False) + f" {text['font']} {text['fontSize']:.1f} "
+                             + hex_color(text["color"][key] for key in "rgb"))
             if layer.opacity != 255:
                 notes.append(f"不透明度 {layer.opacity / 255:.0%}")
             if layer.blend_mode.name not in ("NORMAL", "PASS_THROUGH"):
@@ -86,6 +89,9 @@ def _digest(layer) -> str:
             pass
     for channel in getattr(layer, "_channels", None) or []:
         digest.update(channel.data)
+    # Adjustment and fill layers keep their picture in settings instead of channels.
+    if isinstance(layer, (AdjustmentLayer, FillLayer)) and layer._data is not None:
+        digest.update(layer._data.tobytes() if hasattr(layer._data, "tobytes") else repr(layer._data).encode())
     return digest.hexdigest()
 
 
@@ -93,7 +99,8 @@ def _facts(node) -> dict:
     layer = node.layer
     return {"name": layer.name, "path": " / ".join(node.names), "rect": [round(value) for value in node.box],
             "visible": bool(layer.visible), "opacity": layer.opacity, "blend": layer.blend_mode.name,
-            "effects": sorted(repr(effect) for effect in layer.effects if effect.enabled) if _effectful(layer) else [],
+            "fill": layer.fill_opacity, "style": layer_style(layer),
+            "effects": [effect.descriptor.tobytes() for effect in layer.effects if effect.enabled] if _effectful(layer) else [],
             "text": layer.text if layer.kind == "type" else None, "pixels": None if layer.is_group() else _digest(layer)}
 
 
@@ -118,16 +125,28 @@ def diff_psd(old: str | Path, new: str | Path, output: str | Path | None = None)
             value = facts[0][key][match]
             if value and len(free.get(value, [])) == 1:
                 pairs[key] = free.pop(value)[0]
-    labels = {"name": "改名", "rect": "位置或尺寸", "visible": "显隐", "opacity": "不透明度", "blend": "混合模式",
-              "effects": "效果", "text": "文字", "pixels": "画面"}
+    # Renamed and redrawn at once: an equal ID still tells when the text or the place stayed.
+    for key in (before.keys() - pairs.keys()) & (after.keys() - set(pairs.values())):
+        first, second = facts[0][key], facts[1][key]
+        if before[key].layer.kind == after[key].layer.kind and (first["text"] or first["rect"]) == (second["text"] or second["rect"]):
+            pairs[key] = key
+    labels = {"name": "改名", "rect": "位置或尺寸", "visible": "显隐", "opacity": "不透明度", "fill": "填充不透明度", "blend": "混合模式",
+              "effects": "效果", "text": "文字内容", "pixels": "画面"}
     changed = []
     for key, other in pairs.items():
         first, second = facts[0][key], facts[1][other]
         # A group's box only follows its children.
         fields = [field for field in labels if first[field] != second[field] and not (field == "rect" and before[key].layer.is_group())]
-        if fields:
-            changed.append({"old": key, "new": other, "name": second["path"], "changes": [labels[field] for field in fields],
-                            **{field: [first[field], second[field]] for field in fields if field not in ("pixels", "effects")}})
+        values = style_changes(first["style"], second["style"])
+        if values and "effects" in fields:
+            # The values already say what changed in the effects.
+            fields.remove("effects")
+        if fields or values:
+            changed.append({"old": key, "new": other, "name": second["path"],
+                            "changes": [labels[field] for field in fields] + (["样式"] if values else []),
+                            **({"oldName": first["name"]} if "name" in fields else {}),
+                            **{field: [first[field], second[field]] for field in fields if field not in ("name", "pixels", "effects")},
+                            **({"values": values} if values else {})})
     order = {key: number for number, key in enumerate(after)}
     changed.sort(key=lambda entry: order[entry["new"]])
     result = {"old": str(old), "new": str(new), "canvas": [list(psd.size) for psd in documents],
@@ -136,16 +155,18 @@ def diff_psd(old: str | Path, new: str | Path, output: str | Path | None = None)
               "removed": [{"old": key, "name": facts[0][key]["path"], "rect": facts[0][key]["rect"], "visible": facts[0][key]["visible"]}
                           for key in before if key not in pairs],
               "changed": []}
-    # Saving a file again rewrites text and smart object pixels, so only a visible difference counts.
+    # Saving a file again rewrites text and smart object pixels, so only a visible difference counts; a changed setting always does.
     rows, real = [], []
     for entry in changed:
-        if {"画面", "效果", "文字"} & set(entry["changes"]) and not after[entry["new"]].layer.is_group():
+        drawn = not after[entry["new"]].layer.is_group() and not isinstance(after[entry["new"]].layer, AdjustmentLayer)
+        if drawn and {"画面", "效果", "样式", "文字内容"} & set(entry["changes"]):
             images = [_picture(before[entry["old"]]), _picture(after[entry["new"]])]
             error = compare(*images)[0] if all(images) and all(body_box(image) for image in images) else float(images[0] != images[1])
             if error <= 0.01:
                 entry["changes"] = [change for change in entry["changes"] if change not in ("画面", "效果")]
             else:
                 entry["visualDifference"] = round(error, 4)
+            if error > 0.01 or "样式" in entry["changes"]:
                 rows.append((f"{entry['old']} → {entry['new']}  {entry['name']}", images))
         if entry["changes"]:
             real.append(entry)
