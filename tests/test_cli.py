@@ -1,32 +1,64 @@
-import os
-import subprocess
-import sys
+import contextlib
+import io
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
-SRC = str(Path(__file__).resolve().parents[1] / "src")
-HEAVY = ("numpy", "psd_tools", "scipy", "aggdraw", "tkinter")
+from PIL import Image
+
+from unity_ui_import.cli import main
+from test_exporter import make_fixture
 
 
-def run_python(code: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, encoding="utf-8",
-                          env={**os.environ, "PYTHONPATH": SRC})
+def run(*args) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main([str(arg) for arg in args])
+    return code, out.getvalue(), err.getvalue()
 
 
-class SlimCliTests(unittest.TestCase):
-    def test_package_commands_load_without_psd_or_gui_libraries(self):
-        # 精简版 CLI 排除了这些依赖；skill 用到的命令都不能再导入它们。
-        result = run_python("import sys\n"
-                            "import auto_ui.cli, auto_ui.composition, auto_ui.project_plan, auto_ui.sheet\n"
-                            f"print(sorted(m for m in {HEAVY!r} if m in sys.modules))")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "[]")
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        make_fixture(self.root / "page.psd")
 
-    def test_psd_command_reports_missing_full_build(self):
-        result = run_python("import sys\nsys.modules['numpy'] = None\nsys.modules['psd_tools'] = None\n"
-                            "from auto_ui.cli import main\nraise SystemExit(main(['export', 'page.psd', '-o', 'out']))")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("需要完整版 AutoUI.exe", result.stderr)
+    def test_inspect_accepts_every_kind_of_source(self):
+        code, text, _ = run("inspect", self.root / "page.psd")
+        self.assertEqual(code, 0)
+        self.assertIn("1 处隐藏内容：l_50 隐藏", text)
+        (self.root / "page.html").write_text("<title>测试页</title><button id=go>开始</button><canvas></canvas>", encoding="utf-8")
+        self.assertIn("#go 开始", run("inspect", self.root / "page.html")[1])
+        Image.new("RGBA", (20, 10), "red").save(self.root / "a.png")
+        self.assertIn("a.png  20×10", run("inspect", self.root / "a.png")[1])
+        self.assertIn("a.png  20×10", run("inspect", self.root)[1])
+        run("export", self.root / "page.psd", "-o", self.root / "package")
+        self.assertEqual(json.loads(run("inspect", self.root / "package")[1])["canvas"], [200, 300])
+
+    def test_export_prints_valid_json_and_names_what_is_left_out(self):
+        code, text, _ = run("export", self.root / "page.psd", "-o", self.root / "package")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text)["hidden"][0]["id"], "l_50")
+        code, text, _ = run("export", self.root / "page.psd", "-o", self.root / "hidden", "--hidden")
+        self.assertEqual(json.loads(text)["images"], 1)
+
+    def test_mistakes_are_explained_without_a_traceback(self):
+        for args, message in ((("inspect", self.root / "none.psd"), "找不到文件"),
+                              (("export", self.root / "page.psd", "-o", self.root / "x", "--layers", "l_30", "--show", "l_50"), "不能和 --show"),
+                              (("export", self.root / "page.psd", "-o", self.root / "x", "--native"), "--layers 或 --hidden")):
+            code, _, error = run(*args)
+            self.assertEqual(code, 1)
+            self.assertIn(message, error)
+
+    def test_commands_that_need_no_psd_or_window_start_without_their_libraries(self):
+        import subprocess
+        import sys
+        code = ("import sys, unity_ui_import.cli, unity_ui_import.unity_import, unity_ui_import.compare, unity_ui_import.sheet, unity_ui_import.h5\n"
+                "print(sorted(name for name in ('psd_tools', 'scipy', 'aggdraw', 'tkinter') if name in sys.modules))")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1] / "scripts")
+        self.assertEqual((result.stdout.strip(), result.stderr), ("[]", ""))
 
 
 if __name__ == "__main__":

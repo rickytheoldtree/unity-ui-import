@@ -8,7 +8,8 @@ from psd_tools import PSDImage
 from psd_tools.api.layers import Group, PixelLayer
 from psd_tools.constants import Tag
 
-from auto_ui.exporter import ExportError, export_psd, safe_file
+from unity_ui_import.exporter import export_layers, export_psd
+from unity_ui_import.package_io import ExportError, safe_file
 
 
 def pixel(parent, name, color, size, left, top, layer_id):
@@ -99,9 +100,9 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(node["rect"], {"x": 35, "y": 67, "width": 20, "height": 30})
         self.assertEqual(node["trimOffset"], {"x": 5, "y": 7})
 
-    def test_config_button_and_nine_slice(self):
-        export_psd(self.source, self.output, {"nodes": {"l_20": {"kind": "button"}, "l_30": {"border": [3, 4, 5, 6]}}})
-        self.assertEqual(self.layout()["nodes"][1]["kind"], "button")
+    def test_config_name_and_nine_slice(self):
+        export_psd(self.source, self.output, {"nodes": {"l_20": {"name": "Panel"}, "l_30": {"border": [3, 4, 5, 6]}}})
+        self.assertEqual(self.layout()["nodes"][1]["name"], "Panel")
         self.assertEqual(self.layout()["nodes"][2]["border"], [3, 4, 5, 6])
 
     def test_failed_export_leaves_prior_package_intact(self):
@@ -137,7 +138,7 @@ class ExportTests(unittest.TestCase):
         psd[1].opacity = 128
         psd.save(self.source)
         with self.assertRaisesRegex(ExportError, "已合并"):
-            export_psd(self.source, self.output, {"nodes": {"l_30": {"kind": "button"}}})
+            export_psd(self.source, self.output, {"nodes": {"l_30": {"name": "Button"}}})
 
     def test_paths_cannot_escape_package(self):
         for relative in ("../secret", "C:/secret", "/root", "sprites/../../secret", "sprites\\secret"):
