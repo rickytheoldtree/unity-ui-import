@@ -1,114 +1,121 @@
 ---
 name: unity-ui-import
-description: 把美术给的 PSD/PSB、H5 动效、切图（图片、文件夹、zip）导入 Unity 项目并做成界面：看清里面有什么（含隐藏图层）、取图、查重后放进项目、搭界面或换皮、重做动效、和设计稿对比。用户给出这类文件并要求做界面、换图、导入、还原动效，或粘贴以 /unity-ui-import 开头的指令时使用。
+description: Import art into a Unity project and turn it into UI - PSD/PSB files, H5 (HTML) motion demos, and slices (images, folders, zips). Shows what a file holds, hidden layers included, extracts images, checks for duplicates, writes them into the project, builds or reskins pages, recreates motion, and compares the result with the design. Use when the user hands over such a file and asks to build a page, swap art, import it, apply a revised design or recreate an animation, or when a message starts with /unity-ui-import.
 ---
 
-# 把设计稿导入 Unity
+# Import designs into Unity
 
-工具负责机械的事：读文件、取图、查重、写 `.meta`、比画面。你负责判断：哪张图用在哪、叫什么名字、界面怎么搭。
+The tool does the mechanical work: reading files, extracting images, finding duplicates, writing `.meta` files, comparing pictures. You make the decisions: which image goes where, what it is called, how the page is built.
 
-Unity 项目默认是当前工作目录；界面属于哪个模块由你按项目判断。
+The Unity project is the current working directory unless told otherwise. Work out from the project which module a page belongs to.
 
-## 原则
+## Principles
 
-- **先看清楚再动手。** 每个文件先 `inspect`。隐藏的图层往往是另一个状态（锁定、未获得、按下），别漏。
-- **不要自己写脚本处理 PSD、复制 PNG 或编 `.meta`。** 工具做不到的，说明缺什么。
-- **项目规范以项目为准。** 目录、命名、图集、界面写法都看项目里同类界面和项目文档，不套用别处的习惯。
-- **能少一张图就少一张**，前提是看过对比图、确实一样。
-- **只改该改的。** 动手前看 `git status`，不碰用户未提交的改动。临时脚本用完删掉。
-- **这些情况先问用户**，其余直接做完：稿子和游戏的对应关系确定不了；近似图看过仍拿不准；要替换的图别处也在用、范围不明；要改公共代码、图集定义或公共资源；要删项目已有的东西；提交。
-- **如实汇报**：已验证、已完成但没验证、没做，分开写。
+- **Understand the file before touching anything.** Run `inspect` on every file first. Hidden layers are often another state (locked, not owned, pressed); don't miss them.
+- **Don't write your own scripts to process PSDs, copy PNGs or make up `.meta` files.** If the tool can't do something, say what is missing.
+- **The project's conventions win.** Take folders, naming, atlases and the way UI is built from similar pages and docs in the project, not from habits formed elsewhere.
+- **One image fewer is better**, once you have looked at the comparison and they really are the same.
+- **Change only what needs changing.** Check `git status` first and leave the user's uncommitted changes alone. Delete temporary scripts when done.
+- **Ask the user first in these cases**, and otherwise just finish the job: it is unclear how the design maps to the game; a near-duplicate is still uncertain after looking at it; an image to replace is used elsewhere too and the scope is unclear; shared code, atlas definitions or shared assets have to change; something already in the project has to be deleted; committing.
+- **Report truthfully.** List what is verified, what is done but not verified, and what is not done separately.
 
-## 工具
+## Tool
 
-用本 skill 目录里的 Python 环境运行，下文把它简写成 `ui`：
+Commands run in the Python environment inside this skill's folder, written as `ui` below:
 
 ```
-"<skill 目录>/.venv/Scripts/python.exe" "<skill 目录>/scripts/ui.py" <命令>
+"<skill folder>/.venv/Scripts/python.exe" "<skill folder>/scripts/ui.py" <command>
 ```
 
-`ui <命令> --help` 有全部参数。结果是 JSON，进度走标准错误；出错或有待处理的问题时退出码为 1。没有 `.venv` 时先运行 `<skill 目录>/install.ps1`。中间文件放临时目录，不要放进 Unity 项目或 skill 目录。
+On macOS and Linux the interpreter is `.venv/bin/python`. If `.venv` does not exist yet, create it with Python 3.12 or later. After an update of this skill, run the second line again:
 
-| 命令 | 用途 |
+```
+python -m venv "<skill folder>/.venv"
+"<skill folder>/.venv/Scripts/python.exe" -m pip install -r "<skill folder>/requirements.txt"
+```
+
+`ui <command> --help` lists every option. Results are JSON (`inspect` prints text for most sources), progress goes to stderr, and the exit code is 1 on an error or when problems are left to settle. Keep intermediate files in a temporary folder, never in the Unity project or the skill folder.
+
+| Command | Purpose |
 | --- | --- |
-| `inspect <文件>` | 看里面有什么。PSD 列出全部图层和隐藏内容，H5 列出内嵌图和按钮，zip、文件夹列出图片 |
-| `diff <旧.psd> <新.psd> --sheet <png>` | 改版稿改了什么：图层增删、移动、画面，以及颜色、字号、描边、投影等从什么改成什么 |
-| `export <psd 或 h5> -o <目录>` | 取图：切图、位置、参考图；H5 还有动作数据 |
-| `sheet <导出包> -o <png>` | 把切图拼成一张带 ID 的图，一次看完 |
-| `import <导出包/图片/文件夹/zip> --project <项目>` | 查重并放进项目；加 `--apply` 才写入 |
-| `compare <设计图> <游戏截图> -o <png>` | 指出哪里不同、偏了几像素 |
+| `inspect <file>` | What is inside. PSD: every layer and hidden content; H5: embedded images and buttons; zip or folder: the images |
+| `diff <old.psd> <new.psd> --sheet <png>` | What a revised design changed: layers added, removed, moved or redrawn, and colours, text sizes, strokes, shadows and so on as old and new values |
+| `export <psd or h5> -o <folder>` | Extract images: slices, positions, reference picture; for H5 also motion data |
+| `sheet <export> -o <png>` | All slices in one picture with their IDs |
+| `import <export/image/folder/zip> --project <project>` | Check for duplicates and put images into the project; writes only with `--apply` |
+| `compare <design> <game screenshot> -o <png>` | Where they differ and by how many pixels things are off |
 
-## 1. 看清文件
+## 1. Understand the file
 
-1. `inspect`。PSD 注意三样：隐藏内容、文字图层、智能对象的原始尺寸。
-2. 看画面：PSD 先 `export` 再读 `reference.png`；H5 读 `frames/` 里的参考帧。
-3. 用户给的是改版稿、手里有旧版时，先 `diff`，只处理真正变了的。`values` 是改动前后的设置值，游戏里用文字组件或效果做的直接照着改数，不用切图。字段见 [reference/psd.md](reference/psd.md)。
-4. 分清：要用的内容、只是示意的内容（背景里的游戏画面、占位文字、示例数字和奖励）、可点击的、重复的、同一位置的多种状态。
+1. `inspect`. In a PSD watch for three things: hidden content, text layers, and the original size of smart objects.
+2. Look at the picture. PSD: `export`, then read `reference.png`. H5: read the reference frames in `frames/`.
+3. For a revised design, when you have the old version, run `diff` first and handle only what really changed. `style` holds the settings before and after; where the game uses a text component or an effect, just change the number, no slice needed. Fields: [reference/psd.md](reference/psd.md).
+4. Tell apart: content to use, content that only illustrates (game footage in the background, placeholder text, sample numbers and rewards), what can be tapped, what repeats, and several states in one place.
 
-## 2. 定下稿子和游戏的对应关系
+## 2. Settle how the design maps to the game
 
-不要默认“稿子 1 像素 = 游戏 1 单位、稿子画布 = 整个屏幕”。
+Don't assume "1 design pixel = 1 game unit, design canvas = whole screen".
 
-- **参照框**：稿子画布对应游戏里哪个节点（整屏、面板、入口、卡片）。
-- **比例**：找一个稿子和游戏里都有的元素，`比例 = 游戏里的尺寸 / 稿子里的尺寸`，再用第二个元素复核。两者差 3% 以上，或没有可对照的元素，问用户。新做的整屏界面以项目的设计分辨率为准。
-- 摆放尺寸和贴图尺寸是两回事：稿子按 2 倍出图时，节点按比例缩小，贴图要不要缩小单独决定（`import` 的 `scale`、`size`）。
-- 游戏里有、稿子里没有的（锁、红点、粒子）默认保留。
+- **Reference frame**: the game node the design canvas corresponds to (full screen, panel, entry, card).
+- **Scale**: find an element present in both the design and the game, `scale = size in the game / size in the design`, then check it with a second element. If the two differ by more than 3%, or there is nothing to compare, ask the user. For a new full-screen page use the project's design resolution.
+- Placement size and texture size are separate. For a design drawn at 2x, scale the nodes down, and decide separately whether to shrink the textures (`scale` and `size` in `import`).
+- Things that exist in the game but not in the design (locks, red dots, particles) stay by default.
 
-把结论记下来，后面摆放、对比、汇报都用它。
+Write the conclusion down; placement, comparison and the report all use it.
 
-## 3. 取图
+## 3. Extract images
 
-**PSD** 按需要选，可以多次导出到不同目录：
+**PSD**: pick what you need. You can export several times into different folders:
 
-- 整页：`export page.psd -o out`。
-- 另一个状态：加 `--show l_1,l_2 --hide l_3`。报告出现 `SHOWN_BUT_COVERED` 时，说明上面还压着原来的状态，把它也 `--hide`。
-- 只要几张图，或隐藏的图：`--layers l_12,l_30+l_31`（`+` 合成一张）、`--hidden`（所有隐藏内容）。
-- 要高清原图：再加 `--native`，智能对象按内嵌的原始尺寸取。
-- 报告里有 `approximated`（阴影、描边、渐变等效果是近似画的）时，本机有 Photoshop 就加 `--photoshop`，结果与 PS 一致。
+- Whole page: `export page.psd -o out`.
+- Another state: add `--show l_1,l_2 --hide l_3`. If the report shows `SHOWN_BUT_COVERED`, the original state still lies on top; `--hide` it too.
+- Only a few images, or hidden ones: `--layers l_12,l_30+l_31` (`+` combines them into one), `--hidden` (all hidden content).
+- High-resolution originals: also add `--native`; smart objects are taken at their embedded size.
+- If the report has `approximated` (shadows, strokes, gradients and other effects drawn approximately) and Photoshop is installed, add `--photoshop`; the result then matches Photoshop. Windows only.
 
-分组被合成一张图而你要拆开，或反过来要合并、展开智能对象，见 [reference/psd.md](reference/psd.md)。
+If a group was merged into one image and you need it split, or you need to merge a group or expand a smart object, see [reference/psd.md](reference/psd.md).
 
-**H5**：`export demo.html -o out --seconds 4`。点了才播的动画加 `--click "#start@500"`。报告的 `needsWork` 列出工具取不到、要重写的部分。怎么读动作数据、怎么在 Unity 里重做见 [reference/h5.md](reference/h5.md)。
+**H5**: `export demo.html -o out --seconds 4`. For motion that only plays after a click add `--click "#start@500"`. `needsWork` in the report lists what the tool can't extract and has to be rebuilt. How to read the motion data and recreate it in Unity: [reference/h5.md](reference/h5.md).
 
-**图片、文件夹、zip** 不用导出，直接进下一步。
+**Images, folders and zips** need no export; go straight to the next step.
 
-然后 `sheet` 看一遍切图。导出目录里每个文件和字段的含义见 [reference/format.md](reference/format.md)。
+Then look over the slices with `sheet`. Every file and field in the export folder is explained in [reference/format.md](reference/format.md).
 
-## 4. 放进项目
+## 4. Put images into the project
 
-1. 定好目录：看同类界面的图放在哪、哪些目录进图集、大图放哪。
-2. 先不加 `--apply` 跑一遍，带上 `--sheet`：
+1. Choose the folder: where similar pages keep their images, which folders go into an atlas, where large images live.
+2. Do a run without `--apply` first, with `--sheet`:
    ```
-   ui import <来源> --project <项目> --to Assets/…/Sprites --sheet <png>
+   ui import <source> --project <project> --to Assets/…/Sprites --sheet <png>
    ```
-3. 读结果和对比图，把决定写进 map 文件（每张图：起名、替换、复用、新建、跳过），用 `--map` 再跑，直到 `blocked` 为空。格式和每种提示的处理见 [reference/import-map.md](reference/import-map.md)。名字用项目的命名习惯；`sheet` 里看得出是什么，就不要留“字”“底座”这类含糊的名字。
-4. 加 `--apply` 写入。替换旧图会保留 GUID、引用、导入设置，预制体不用改引用；新图沿用目录里其他图的导入设置。Unity 编辑器切回前台就会自动导入，不需要安装任何包。
-5. 用 `git status` 核对改动只在预期的位置。
+3. Read the result and the comparison sheet, write your decisions into a map file (per image: name, replace, reuse, create, skip), and run again with `--map` until `blocked` is empty. The format and what to do about each message: [reference/import-map.md](reference/import-map.md). Follow the project's naming habits; if `sheet` shows what an image is, don't keep a vague layer name such as "text" or "base".
+4. Write with `--apply`. Replacing an image keeps its GUID, references and import settings, so prefabs need no change; new images take the import settings of the others in the folder. The Unity editor imports them as soon as it gets focus; no package is needed.
+5. Check with `git status` that only the expected places changed.
 
-## 5. 搭界面或换皮
+## 5. Build or reskin the page
 
-先看项目里同类界面的预制体和脚本是怎么写的，照着写。预制体用临时编辑器脚本改，不要手写 YAML。读预制体结构、按稿子坐标摆放节点、渲染预制体，都用 [assets/UiProbe.cs](assets/UiProbe.cs)：临时拷进 `Assets/Editor`，用完连 `.meta` 一起删。用法和注意事项见 [reference/unity.md](reference/unity.md)。
+First see how the prefabs and scripts of similar pages in the project are written, and follow them. Change prefabs with a temporary editor script; don't hand-write YAML. Use [assets/UiProbe.cs](assets/UiProbe.cs) to read a prefab's structure, place nodes by design coordinates and render a prefab: copy it into `Assets/Editor` for the time being and delete it with its `.meta` when done. Usage and pitfalls: [reference/unity.md](reference/unity.md).
 
-- **新界面**：按 `import` 结果里的 `rects`（稿子坐标，已考虑透明边和复用图的尺寸）摆放。需要本地化或会变的文字用文字组件，不用切图。重复的部分做成组件预制体。
-- **换皮**：先读现有结构，把稿子和游戏的差异逐条列出来分三类：有意改动照做；示意内容忽略；和同类元素不一致的列给用户，默认保持一致。数据驱动的内容（奖励图标、数量、日期）不要照搬稿子里的静态图。
-- **动效**：用项目已有的动画方式（DOTween、Animator、粒子等）。
+- **New page**: place by the `rects` in the `import` result (design coordinates, already corrected for transparent edges and the size of reused images). Text that is localized or changes uses a text component, not a slice. Make repeated parts component prefabs.
+- **Reskin**: read the existing structure first, then sort every difference between the design and the game into three groups: intended changes, follow them; illustrative content, ignore it; deviations from similar elements, list them for the user and stay consistent by default. Don't copy data-driven content (reward icons, amounts, dates) from the design as static images.
+- **Motion**: use what the project already uses (DOTween, Animator, particles and so on).
 
-## 6. 验证
+## 6. Verify
 
-1. 项目编译通过，项目自己的资源检查通过。图集没有因为新图拆页。
-2. 填好和稿子一样的状态，拿到画面：优先用项目里进入该界面并截图的脚本；没有就用 `UiProbe.RenderPrefab` 渲染预制体。
-3. `compare 设计图 截图 -o cmp.png`；只对应局部时用 `--design-area`、`--shot-area` 指定区域。读输出和对比图：
-   - `shifted` 是整体或局部偏了几像素：改位置。
-   - 没有 `shifted` 的区域是内容不同：逐个判断是缺图、错图，还是真实数据本来就和稿子不同。
-4. 动效对照 H5 的参考帧，取相同时刻比较。
-5. 每种状态都要看一遍，不只看默认状态。
+1. The project compiles and its own asset checks pass. The new images did not push an atlas onto another page.
+2. Set up the same state as the design and get a picture: preferably with a script in the project that opens the page and takes a screenshot, otherwise render the prefab with `UiProbe.RenderPrefab`.
+3. `compare <design> <screenshot> -o cmp.png`; when only part of it corresponds, set the regions with `--design-area` and `--shot-area`. Read the output and the picture:
+   - `shifted` means everything, or one part, is off by some pixels: fix the position.
+   - A region without `shifted` has different content: decide for each whether an image is missing, wrong, or real data simply differs from the design.
+4. Compare motion with the H5 reference frames at the same moments.
+5. Look at every state, not only the default one.
 
-## 7. 汇报
+## 7. Report
 
-- 新建、替换、复用了哪些图；替换影响了哪些别处的界面。
-- 参照框和比例，以及依据。
-- 没有照搬稿子的地方和原因。
-- 验证结果：对比图、剩下的差异。
-- 没做、没验证、需要用户决定的事。
+- Which images were created, replaced or reused, and which other pages a replacement affects.
+- The reference frame and scale, and what they are based on.
+- Where you departed from the design, and why.
+- Verification: the comparison pictures and the remaining differences.
+- What is not done, not verified, or needs the user's decision.
 
-不要提交，除非用户要求。
+Don't commit unless the user asks.

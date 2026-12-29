@@ -32,69 +32,69 @@ def _ids(value: str | None) -> list[str]:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ui.py", description="把 PSD、H5 或图片变成可用的切图，并放进 Unity 项目")
+    parser = argparse.ArgumentParser(prog="ui.py", description="Turn a PSD, an H5 page or images into usable slices and put them into a Unity project")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    inspect = commands.add_parser("inspect", help="看里面有什么：PSD 图层（含隐藏）、H5、图片、文件夹、zip 或导出包")
+    inspect = commands.add_parser("inspect", help="show what is inside: PSD layers (hidden ones too), H5, images, a folder, a zip or an export")
     inspect.add_argument("source", type=Path)
-    inspect.add_argument("--smart-depth", type=int, choices=range(5), default=0, help="PSD：展开智能对象的层数")
+    inspect.add_argument("--smart-depth", type=int, choices=range(5), default=0, help="PSD: how many levels of smart objects to expand")
 
-    export = commands.add_parser("export", help="从 PSD 或 H5 导出切图、位置和参考图")
+    export = commands.add_parser("export", help="export slices, positions and a reference picture from a PSD or H5")
     export.add_argument("source", type=Path)
     export.add_argument("--output", "-o", required=True, type=Path)
     psd = export.add_argument_group("PSD")
-    psd.add_argument("--layers", help="只导出这些图层，隐藏的也可以：逗号分隔；用 + 把几个图层合成一张，如 l_12,l_30+l_31")
-    psd.add_argument("--hidden", action="store_true", help="导出所有隐藏内容，每处一张图；可与 --layers 同用")
-    psd.add_argument("--native", action="store_true", help="与 --layers/--hidden 同用：智能对象按内嵌原图的尺寸导出")
-    psd.add_argument("--show", help="导出整页前先显示这些图层（及所在分组）")
-    psd.add_argument("--hide", help="导出整页前先隐藏这些图层")
-    psd.add_argument("--config", type=Path, help="切图配置 JSON：拆分或合并分组、命名、九宫格等")
-    psd.add_argument("--smart-depth", type=int, choices=range(5), help="展开智能对象的层数；默认 0，整体导出")
-    psd.add_argument("--photoshop", action="store_true", help="含效果的切图再用本机 Photoshop 渲染一遍")
+    psd.add_argument("--layers", help="export only these layers, hidden ones too: separated by commas; + combines layers into one image, as in l_12,l_30+l_31")
+    psd.add_argument("--hidden", action="store_true", help="export all hidden content, one image each; can be combined with --layers")
+    psd.add_argument("--native", action="store_true", help="with --layers/--hidden: export smart objects at the size of their embedded original")
+    psd.add_argument("--show", help="show these layers (and the groups around them) before exporting the page")
+    psd.add_argument("--hide", help="hide these layers before exporting the page")
+    psd.add_argument("--config", type=Path, help="slicing config (JSON): split or merge groups, names, 9-slice borders and so on")
+    psd.add_argument("--smart-depth", type=int, choices=range(5), help="how many levels of smart objects to expand; 0 by default, which keeps them whole")
+    psd.add_argument("--photoshop", action="store_true", help="render the slices with effects again in the installed Photoshop")
     h5 = export.add_argument_group("H5")
-    h5.add_argument("--seconds", type=float, default=4, help="录制时长，默认 4 秒")
-    h5.add_argument("--at", help="输出参考帧的时刻（毫秒），逗号分隔；默认均匀取 6 帧")
-    h5.add_argument("--click", action="append", default=[], metavar="目标@毫秒", help="在某个时刻点击：CSS 选择器、按钮文字或 x,y；可多次使用，如 \"#open@500\"")
-    h5.add_argument("--size", default="1080x1920", help="浏览器窗口尺寸，默认 1080x1920")
-    h5.add_argument("--sequence", type=int, metavar="FPS", help="另外把画布按这个帧率导出成透明 PNG 序列")
+    h5.add_argument("--seconds", type=float, default=4, help="how long to record, 4 seconds by default")
+    h5.add_argument("--at", help="moments (ms) to take reference frames at, separated by commas; 6 evenly spaced frames by default")
+    h5.add_argument("--click", action="append", default=[], metavar="TARGET@MS", help="click at a moment: a CSS selector, button text or x,y; can be repeated, as in \"#open@500\"")
+    h5.add_argument("--size", default="1080x1920", help="size of the browser window, 1080x1920 by default")
+    h5.add_argument("--sequence", type=int, metavar="FPS", help="also export each canvas as a sequence of transparent PNGs at this frame rate")
 
-    diff = commands.add_parser("diff", help="比较两个版本的 PSD：新增、删除和改动的图层")
+    diff = commands.add_parser("diff", help="compare two versions of a PSD: layers added, removed and changed")
     diff.add_argument("old", type=Path)
     diff.add_argument("new", type=Path)
-    diff.add_argument("--sheet", type=Path, help="把改动的图层新旧并排画成一张图")
+    diff.add_argument("--sheet", type=Path, help="draw the changed layers side by side, old and new")
 
-    sheet = commands.add_parser("sheet", help="把导出包的切图拼成一张带 ID 的缩略图")
+    sheet = commands.add_parser("sheet", help="draw all slices of an export in one picture with their IDs")
     sheet.add_argument("package", type=Path)
     sheet.add_argument("--output", "-o", required=True, type=Path)
-    sheet.add_argument("--nodes", help="逗号分隔的节点 ID；默认全部")
-    sheet.add_argument("--unnamed", action="store_true", help="只包含名字没有含义的节点")
+    sheet.add_argument("--nodes", help="node IDs separated by commas; all by default")
+    sheet.add_argument("--unnamed", action="store_true", help="only nodes whose name means nothing")
 
-    unity = commands.add_parser("import", help="把导出包或图片放进 Unity 项目；不加 --apply 只报告会做什么")
-    unity.add_argument("source", type=Path, help="导出包、图片、文件夹或 zip")
-    unity.add_argument("--project", required=True, type=Path, help="Unity 项目根目录")
-    unity.add_argument("--to", help="新图放到哪个目录，如 Assets/Game/UI/Shop/Sprites")
-    unity.add_argument("--map", type=Path, help="每张图怎么处理的 JSON，见 reference/import-map.md")
-    unity.add_argument("--only", help="只处理这些图，逗号分隔")
-    unity.add_argument("--library", action="append", help="查重范围，默认整个 Assets；可多次使用")
-    unity.add_argument("--sheet", type=Path, help="把新图和项目里相近或要替换的图并排画成一张图")
-    unity.add_argument("--apply", action="store_true", help="确认后写入 PNG 和 .meta")
-    unity.add_argument("--out", type=Path, help="把结果同时写成 JSON 文件")
+    unity = commands.add_parser("import", help="put an export or images into a Unity project; without --apply it only reports what it would do")
+    unity.add_argument("source", type=Path, help="an export, an image, a folder or a zip")
+    unity.add_argument("--project", required=True, type=Path, help="root folder of the Unity project")
+    unity.add_argument("--to", help="folder for new images, such as Assets/Game/UI/Shop/Sprites")
+    unity.add_argument("--map", type=Path, help="JSON that says what to do with each image, see reference/import-map.md")
+    unity.add_argument("--only", help="handle only these images, separated by commas")
+    unity.add_argument("--library", action="append", help="where to look for duplicates, all of Assets by default; can be repeated")
+    unity.add_argument("--sheet", type=Path, help="draw new images next to the similar or replaced ones in the project")
+    unity.add_argument("--apply", action="store_true", help="write the PNG and .meta files")
+    unity.add_argument("--out", type=Path, help="also write the result to a JSON file")
 
-    compare = commands.add_parser("compare", help="比较设计稿和游戏截图")
+    compare = commands.add_parser("compare", help="compare a design with a game screenshot")
     compare.add_argument("design", type=Path)
     compare.add_argument("shot", type=Path)
-    compare.add_argument("--output", "-o", required=True, type=Path, help="并排对比图")
-    compare.add_argument("--design-area", help="设计稿里要比的区域 x,y,宽,高")
-    compare.add_argument("--shot-area", help="截图里对应的区域 x,y,宽,高")
+    compare.add_argument("--output", "-o", required=True, type=Path, help="the side-by-side picture")
+    compare.add_argument("--design-area", help="region of the design to compare: x,y,width,height")
+    compare.add_argument("--shot-area", help="matching region of the screenshot: x,y,width,height")
 
-    photoshop = commands.add_parser("photoshop-render", help="用本机 Photoshop 重新渲染已有导出包里含效果的切图")
-    photoshop.add_argument("output", type=Path, help="导出包目录")
-    photoshop.add_argument("--all-nodes", action="store_true", help="全部切图交给 Photoshop")
-    job = commands.add_parser("photoshop-job", help="生成 Photoshop 脚本，由人手动运行")
+    photoshop = commands.add_parser("photoshop-render", help="render the slices with effects in an existing export again in the installed Photoshop")
+    photoshop.add_argument("output", type=Path, help="export folder")
+    photoshop.add_argument("--all-nodes", action="store_true", help="let Photoshop render every slice")
+    job = commands.add_parser("photoshop-job", help="write a Photoshop script for someone to run by hand")
     job.add_argument("output", type=Path)
     job.add_argument("--all-nodes", action="store_true")
-    commands.add_parser("finalize-photoshop", help="合并手动运行脚本的结果").add_argument("output", type=Path)
+    commands.add_parser("finalize-photoshop", help="merge the result of a script that was run by hand").add_argument("output", type=Path)
     return parser
 
 
@@ -106,7 +106,7 @@ def _package_summary(result: dict) -> dict:
     comparison = result.get("comparison")
     return {"output": result["output"], "images": result["imageNodeCount"], "sprites": result["spriteCount"],
             **({"differentFromPhotoshop": f"{comparison['differentPixelFraction']:.2%}"} if comparison else {}),
-            **({"approximated": native, "approximatedNote": "这些图含效果，目前是近似渲染；要精确请加 --photoshop 或运行 photoshop-render。"}
+            **({"approximated": native, "approximatedNote": "These images have effects and are rendered approximately. For an exact result add --photoshop or run photoshop-render."}
                if native and layout["renderBackend"] == "psd-tools" else {}),
             **({"hidden": result["hidden"]} if result.get("hidden") else {}),
             "issues": [{key: issue[key] for key in ("severity", "code", "nodeId", "message")} for issue in issues]}
@@ -139,20 +139,20 @@ def _export(args):
         from .h5 import export_h5
         width, _, height = args.size.partition("x")
         if not (width.isdigit() and height.isdigit()):
-            raise ExportError("--size 的格式是 宽x高，如 1080x1920。")
+            raise ExportError("--size has the form WIDTHxHEIGHT, such as 1080x1920.")
         _print(export_h5(args.source, args.output, seconds=args.seconds, at=[float(value) for value in _ids(args.at)],
                          clicks=args.click, size=(int(width), int(height)), sequence=args.sequence, progress=_notify))
         return
     if kind != "psd":
-        raise ExportError("图片不需要导出，直接用 import；export 只处理 PSD 和 H5。")
+        raise ExportError("Images need no export, use import directly; export only takes PSD and H5.")
     from .exporter import export_layers, export_psd
     if args.layers or args.hidden:
         if args.show or args.hide or args.config or args.smart_depth is not None:
-            raise ExportError("--layers/--hidden 单独取图，不能和 --show、--hide、--config、--smart-depth 同用。")
+            raise ExportError("--layers/--hidden take single images and cannot be combined with --show, --hide, --config or --smart-depth.")
         result = export_layers(args.source, args.output, _ids(args.layers), hidden=args.hidden, native=args.native, progress=_notify)
     else:
         if args.native:
-            raise ExportError("--native 要和 --layers 或 --hidden 一起用。")
+            raise ExportError("--native needs --layers or --hidden.")
         options = read_json(args.config) if args.config else {}
         if args.smart_depth is not None:
             options["smartDepth"] = args.smart_depth
@@ -204,7 +204,7 @@ def _run(args) -> int:
 
 
 def main(argv=None):
-    # 固定输出 UTF-8，便于读取 JSON 和中文。
+    # Always UTF-8, so JSON and layer names in any language can be read.
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
@@ -213,6 +213,6 @@ def main(argv=None):
     try:
         return _run(args)
     except (ExportError, OSError, ValueError, RuntimeError) as exc:
-        print(f"未完成：{exc}", file=sys.stderr)
+        print(f"Failed: {exc}", file=sys.stderr)
         return 1
 

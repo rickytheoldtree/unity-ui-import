@@ -22,7 +22,7 @@ def find_browser() -> str:
     chosen = os.environ.get("UI_IMPORT_BROWSER")
     if chosen:
         if not Path(chosen).is_file():
-            raise ExportError(f"UI_IMPORT_BROWSER 指向的文件不存在：{chosen}")
+            raise ExportError(f"UI_IMPORT_BROWSER points to a file that does not exist: {chosen}")
         return chosen
     roots = [os.environ.get(name) for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
     for relative in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
@@ -35,7 +35,7 @@ def find_browser() -> str:
     mac = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
     if mac.is_file():
         return str(mac)
-    raise ExportError("处理 H5 需要本机的 Chrome 或 Edge；装在别处时用环境变量 UI_IMPORT_BROWSER 指定。")
+    raise ExportError("H5 needs an installed Chrome or Edge. If it is in an unusual place, set the environment variable UI_IMPORT_BROWSER.")
 
 
 class _Socket:
@@ -53,12 +53,12 @@ class _Socket:
             self._fill()
         head = self._take(self.buffer.index(b"\r\n\r\n") + 4)
         if b" 101 " not in head.split(b"\r\n")[0]:
-            raise ExportError("无法连接浏览器的调试接口。")
+            raise ExportError("Could not connect to the debugging port of the browser.")
 
     def _fill(self):
         data = self.socket.recv(1 << 20)
         if not data:
-            raise ExportError("浏览器意外关闭。")
+            raise ExportError("The browser closed unexpectedly.")
         self.buffer += data
 
     def _take(self, count: int) -> bytes:
@@ -85,7 +85,7 @@ class _Socket:
                 size = int.from_bytes(self._take(2 if size == 126 else 8), "big")
             data, opcode = self._take(size), first & 0x0F
             if opcode == 8:
-                raise ExportError("浏览器关闭了连接。")
+                raise ExportError("The browser closed the connection.")
             if opcode == 9:
                 self.send(data.decode("latin-1"), 10)
                 continue
@@ -111,7 +111,7 @@ class Page:
             message = json.loads(self.socket.receive())
             if message.get("id") == number:
                 if "error" in message:
-                    raise ExportError(f"浏览器拒绝 {method}：{message['error'].get('message')}")
+                    raise ExportError(f"The browser refused {method}: {message['error'].get('message')}")
                 return message["result"]
             self._event(message)
 
@@ -136,7 +136,7 @@ class Page:
         result = self.call("Runtime.evaluate", expression=expression, awaitPromise=True, returnByValue=True, **params)
         if "exceptionDetails" in result:
             details = result["exceptionDetails"]
-            raise ExportError("页面脚本出错：" + (details.get("exception", {}).get("description") or details.get("text", ""))[:300])
+            raise ExportError("Error in the page script: " + (details.get("exception", {}).get("description") or details.get("text", ""))[:300])
         return result["result"].get("value")
 
     def screenshot(self) -> bytes:
@@ -180,7 +180,7 @@ def _page_url(profile: Path, process: subprocess.Popen) -> str:
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise ExportError(f"浏览器启动失败（退出码 {process.returncode}）。")
+            raise ExportError(f"The browser failed to start (exit code {process.returncode}).")
         try:
             port = (profile / "DevToolsActivePort").read_text().splitlines()[0]
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=5) as answer:
@@ -190,4 +190,4 @@ def _page_url(profile: Path, process: subprocess.Popen) -> str:
         except (OSError, IndexError, ValueError):
             pass
         time.sleep(0.1)
-    raise ExportError("等待浏览器启动超时。")
+    raise ExportError("Timed out waiting for the browser to start.")

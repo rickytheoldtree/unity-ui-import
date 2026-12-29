@@ -19,9 +19,9 @@ def _area(value: str | None, image: Image.Image) -> Image.Image:
     try:
         x, y, width, height = (round(float(part)) for part in value.split(","))
     except ValueError as exc:
-        raise ExportError("区域的格式是 x,y,宽,高。") from exc
+        raise ExportError("A region has the form x,y,width,height.") from exc
     if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > image.width or y + height > image.height:
-        raise ExportError(f"区域 {value} 超出图片 {image.width}×{image.height}。")
+        raise ExportError(f"Region {value} reaches outside the image, {image.width}×{image.height}.")
     return image.crop((x, y, x + width, y + height))
 
 
@@ -87,8 +87,8 @@ def compare_images(design_path: str | Path, shot_path: str | Path, output: str |
     design, shot = images
     result = {"designSize": list(design.size), "shotSize": list(shot.size)}
     if design.width * shot.height and abs(design.width / design.height - shot.width / shot.height) > 0.02 * design.width / design.height:
-        raise ExportError(f"两张图的宽高比不同（{design.width}×{design.height} 和 {shot.width}×{shot.height}），"
-                          "请用 --design-area、--shot-area 指定对应的区域。")
+        raise ExportError(f"The two images have different aspect ratios ({design.width}×{design.height} and {shot.width}×{shot.height}). "
+                          "Set the matching regions with --design-area and --shot-area.")
     if shot.size != design.size:
         result["shotScaled"] = round(design.width / shot.width, 4)
         # Resampling alone changes every edge; softening both keeps that from counting as a difference.

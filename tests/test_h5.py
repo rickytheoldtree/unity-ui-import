@@ -33,7 +33,7 @@ body {{ margin: 0; background: #234 }}
 @keyframes turn {{ from {{ transform: translateX(0) rotate(0deg) }} to {{ transform: translateX(60px) rotate(90deg) }} }}
 canvas {{ position: absolute; left: 0; top: 200px; width: 200px; height: 100px }}
 </style>
-<img id=star src="{star}"><canvas id=stage width=400 height=200></canvas><button id=go>开始</button>
+<img id=star src="{star}"><canvas id=stage width=400 height=200></canvas><button id=go>Start</button>
 <script>
 const art = {{ gem: "{gem}", spare: "{spare}" }};
 const gem = new Image(); gem.src = art.gem;
@@ -89,7 +89,7 @@ class RecordingTests(unittest.TestCase):
         (cls.root / "framed.html").write_text(f'<meta charset=utf-8><body style="margin:0"><iframe sandbox="allow-scripts" srcdoc="{frame}" '
                                               'style="position:absolute;left:30px;top:70px;border:0;width:400px;height:350px"></iframe>', encoding="utf-8")
         options = {"seconds": 1.5, "size": (400, 600)}
-        cls.report = export_h5(cls.root / "demo.html", cls.root / "out", clicks=["开始@1000"], at=[0, 500, 1400], sequence=2, **options)
+        cls.report = export_h5(cls.root / "demo.html", cls.root / "out", clicks=["Start@1000"], at=[0, 500, 1400], sequence=2, **options)
         cls.framed = export_h5(cls.root / "framed.html", cls.root / "framed", **options)
 
     @classmethod
@@ -123,7 +123,7 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual((node["rect"]["x"] + node["rect"]["width"] / 2, node["rect"]["y"] + node["rect"]["height"] / 2), (100, 250))
 
     def test_click_starts_code_drawing_which_is_reported(self):
-        self.assertTrue(any("不只是贴图" in line for line in self.report["needsWork"]))
+        self.assertTrue(any("more than plain images" in line for line in self.report["needsWork"]))
         sequence = sorted((self.root / "out/sequence").rglob("*.png"))
         self.assertEqual(len(sequence), 4)
         with Image.open(sequence[0]) as first, Image.open(sequence[-1]) as last:
@@ -136,10 +136,10 @@ class RecordingTests(unittest.TestCase):
         self.assertEqual(motion["spaces"][tracks["gem"]["space"]]["onPage"], [30, 270, 200, 100])
 
     def test_missing_click_target_and_second_source_are_refused(self):
-        with self.assertRaisesRegex(ExportError, "没有可以点击"):
+        with self.assertRaisesRegex(ExportError, "to click on the page"):
             export_h5(self.root / "demo.html", self.root / "other", seconds=0.2, clicks=["#none@0"])
         self.assertFalse((self.root / "other").exists())
-        with self.assertRaisesRegex(ExportError, "另一份源文件"):
+        with self.assertRaisesRegex(ExportError, "another source file"):
             export_h5(self.root / "framed.html", self.root / "out")
 
 

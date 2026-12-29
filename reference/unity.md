@@ -1,41 +1,41 @@
-# 在 Unity 里搭界面和换皮
+# Build and reskin pages in Unity
 
 ## UiProbe
 
-把 `assets/UiProbe.cs` 拷到项目的 `Assets/Editor/`，做完后连同 `.meta` 删除。它不依赖任何包。编辑器路径按 `ProjectSettings/ProjectVersion.txt` 的版本找，一般在 `C:\Program Files\Unity\Hub\Editor\<版本>\Editor\Unity.exe`。
+Copy `assets/UiProbe.cs` into the project's `Assets/Editor/` and delete it with its `.meta` when done. It needs no package. Find the editor by the version in `ProjectSettings/ProjectVersion.txt`, usually `C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe`.
 
 ```
-"<Unity>" -batchmode -projectPath "<项目>" -executeMethod UiProbe.Dump   -uiPrefab "<a.prefab;b.prefab>" -uiOut "<txt>" -uiCanvas 1080x1920 -logFile "<log>"
-"<Unity>" -batchmode -projectPath "<项目>" -executeMethod UiProbe.Render -uiPrefab "<a.prefab>" -uiOut "<png>" -uiCanvas 1080x1920 -logFile "<log>"
+"<Unity>" -batchmode -projectPath "<project>" -executeMethod UiProbe.Dump   -uiPrefab "<a.prefab;b.prefab>" -uiOut "<txt>" -uiCanvas 1080x1920 -logFile "<log>"
+"<Unity>" -batchmode -projectPath "<project>" -executeMethod UiProbe.Render -uiPrefab "<a.prefab>" -uiOut "<png>" -uiCanvas 1080x1920 -logFile "<log>"
 ```
 
-- `Dump`：每个节点的画布坐标、锚点、图片、文字、布局参数和脚本引用。
-- `Render`：把预制体渲染成图。预制体根节点有固定尺寸时不用写 `-uiCanvas`。
-- `UiProbe.Place(node, frame, x, y, width, height)`：按稿子坐标摆放节点，保留它的锚点、轴心和缩放。`frame` 是参照框对应的节点，坐标从它的左上角算起。稿子与游戏比例不是 1 时，四个数先乘比例。摆放顺序是先父后子。
-- `UiProbe.RenderPrefab(path, output, size, prepare)`：`prepare` 里填状态（图标、文字、显隐）再渲染。
+- `Dump`: canvas coordinates, anchors, images, texts, layout parameters and script references of every node.
+- `Render`: renders the prefab to an image. `-uiCanvas` is not needed when the prefab's root has a fixed size.
+- `UiProbe.Place(node, frame, x, y, width, height)`: places a node by design coordinates and keeps its anchors, pivot and scale. `frame` is the node of the reference frame; coordinates count from its top left. If the design-to-game scale is not 1, multiply all four numbers by it first. Place parents before children.
+- `UiProbe.RenderPrefab(path, output, size, prepare)`: fill in the state (icons, texts, visibility) in `prepare`, then it renders.
 
-退出码不是 0 时读日志，不要用上一次留下的输出文件。
+If the exit code is not 0, read the log; don't use an output file left over from an earlier run.
 
-**编辑器开着时 batchmode 打不开同一个项目**（有 `Temp/UnityLockfile` 且 Unity 进程在运行）。请用户关掉编辑器，或给临时脚本加 `[MenuItem]` 请用户点一下。
+**Batch mode can't open a project that is open in the editor** (`Temp/UnityLockfile` exists and a Unity process is running). Ask the user to close the editor, or give the temporary script a `[MenuItem]` and ask them to click it.
 
-## 改预制体
+## Change prefabs
 
-在 `Assets/Editor` 写一个临时脚本，用 `PrefabUtility.LoadPrefabContents` 修改、`SaveAsPrefabAsset` 保存，做完删除。
+Write a temporary script in `Assets/Editor` that edits with `PrefabUtility.LoadPrefabContents` and saves with `SaveAsPrefabAsset`; delete it when done.
 
-- 布局组会覆盖子节点位置：改它的间距、单元尺寸、内边距，不要直接挪子节点。
-- 嵌套预制体的结构改在组件预制体本身。变体里不能移动继承来的子节点，可以加组件（如 `LayoutElement.ignoreLayout`）。
-- 删掉组件预制体里的节点后，清掉变体里失效的覆盖：
+- A layout group overrides the position of its children: change its spacing, cell size and padding instead of moving a child.
+- Change the structure of a nested prefab in the component prefab itself. A variant can't move inherited children, but it can add components (such as `LayoutElement.ignoreLayout`).
+- After deleting a node from a component prefab, clear the overrides in its variants that no longer apply:
   ```csharp
   var mods = PrefabUtility.GetPropertyModifications(root);
   PrefabUtility.SetPropertyModifications(root, mods.Where(m => m.target != null).ToArray());
   ```
-- 替换图片后尺寸变了，节点要跟着改；九宫格的图用 `Image.Type.Sliced`。
-- 不需要点击的图片关掉 `raycastTarget`。
-- 整屏纯色遮罩用纯色 Image，不要导入图片。
+- When a replaced image has a new size, the node has to follow; images with a 9-slice border use `Image.Type.Sliced`.
+- Turn off `raycastTarget` on images that are not tapped.
+- For a full-screen plain overlay use a plain Image; don't import a picture.
 
-## 换皮
+## Reskin
 
-1. `Dump` 面板和它用到的组件预制体，再读组件脚本，弄清哪些由数据驱动。
-2. 每张要换的图，从 `Dump` 里找到它现在用的文件路径，写进 map 的 `replace`。
-3. 状态切换尽量用脚本已有的字段。新稿把状态做成换底图、而脚本只有显隐字段时，要加 Sprite 字段：这是业务代码改动，先说明再做。
-4. 按真实配置填好各个状态，渲染或截图后对比。文案、数字、日期格式和稿子不同是数据决定的，单独列出来，不算错误。
+1. `Dump` the panel and the component prefabs it uses, then read the component scripts to learn what is driven by data.
+2. For each image to swap, find the file path in use now in the `Dump` and put it into the map as `replace`.
+3. Switch states with the fields the script already has. If the new design makes a state a different background image and the script can only show and hide, it needs a Sprite field: that changes game code, so say so before doing it.
+4. Fill in every state from the real configuration, then render or take a screenshot and compare. Text, numbers and date formats that differ from the design come from data; list them separately, they are not errors.

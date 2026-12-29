@@ -26,14 +26,14 @@ BORDER = re.compile(r"spriteBorder: \{x: ([-\d.e]+), y: ([-\d.e]+), z: ([-\d.e]+
 def open_project(project: str | Path) -> Path:
     project = Path(project).resolve()
     if not (project / "Assets").is_dir() or not (project / "ProjectSettings").is_dir():
-        raise ExportError("请选择 Unity 项目根目录（包含 Assets 与 ProjectSettings）。")
+        raise ExportError("Choose the root folder of a Unity project (the one with Assets and ProjectSettings).")
     return project
 
 
 def asset_path(path: str) -> str:
     path = path.replace("\\", "/").rstrip("/")
     if not (path + "/").startswith("Assets/") or any(part in ("..", ".") for part in PurePosixPath(path).parts):
-        raise ExportError(f"项目路径必须位于 Assets 内：{path}")
+        raise ExportError(f"The path must be inside Assets: {path}")
     return path
 
 
@@ -177,7 +177,7 @@ def settings_template(project: Path, folder: str) -> str:
                 common = Counter(text for text, _ in texts).most_common(1)[0][0]
                 return next(meta for text, meta in texts if text == common).relative_to(project).as_posix()
         current = current.parent
-    raise ExportError(f"{folder} 附近没有单张 Sprite 可以参照导入设置；请先在 Unity 里导入一张，或用 like 指定一张。")
+    raise ExportError(f"There is no single sprite near {folder} to take import settings from; import one in Unity first, or name one with like.")
 
 
 def sprite_meta(template: str, border: list | None = None) -> tuple[str, str]:

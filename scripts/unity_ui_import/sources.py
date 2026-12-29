@@ -14,7 +14,7 @@ IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tga", ".gif"}
 def kind_of(source: str | Path) -> str:
     source = Path(source)
     if not source.exists():
-        raise ExportError(f"找不到文件：{source}")
+        raise ExportError(f"File not found: {source}")
     if source.name == "layout.json" or (source / "layout.json").is_file():
         return "package"
     suffix = source.suffix.lower()
@@ -24,7 +24,7 @@ def kind_of(source: str | Path) -> str:
         return "h5"
     if source.is_dir() or suffix == ".zip" or suffix in IMAGES:
         return "files"
-    raise ExportError(f"不支持的文件类型：{source.name}。可以给 PSD/PSB、HTML、图片、文件夹或 zip。")
+    raise ExportError(f"Unsupported file type: {source.name}. PSD/PSB, HTML, images, folders and zips work.")
 
 
 def _entry_name(info: zipfile.ZipInfo) -> str:
@@ -49,7 +49,7 @@ def open_files(source: str | Path):
             try:
                 with zipfile.ZipFile(source) as archive:
                     if sum(info.file_size for info in archive.infolist()) > 4 * 1024 ** 3:
-                        raise ExportError("zip 解压后超过 4 GB，请拆分。")
+                        raise ExportError("The zip is larger than 4 GB when unpacked; split it.")
                     for info in archive.infolist():
                         name = _entry_name(info).replace("\\", "/")
                         target = (root / name).resolve()
@@ -58,7 +58,7 @@ def open_files(source: str | Path):
                         target.parent.mkdir(parents=True, exist_ok=True)
                         target.write_bytes(archive.read(info))
             except (zipfile.BadZipFile, RuntimeError) as exc:
-                raise ExportError(f"无法解压 {source.name}：{exc}") from exc
+                raise ExportError(f"Could not unpack {source.name}: {exc}") from exc
             yield root
 
 

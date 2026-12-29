@@ -30,12 +30,12 @@ def contact_sheet(package: str | Path, output: str | Path, node_ids: list[str] |
         wanted = set(node_ids)
         unknown = wanted - {node["id"] for node in nodes}
         if unknown:
-            raise ExportError(f"以下节点不存在或没有切图：{sorted(unknown)}")
+            raise ExportError(f"These nodes do not exist or have no slice: {sorted(unknown)}")
         nodes = [node for node in nodes if node["id"] in wanted]
     elif unnamed:
         nodes = [node for node in nodes if node["name"] == node["id"] and meaningless_name(node.get("sourceName", ""))]
     if not nodes:
-        raise ExportError("没有需要展示的切图。")
+        raise ExportError("There is no slice to show.")
     rows = (len(nodes) + COLUMNS - 1) // COLUMNS
     sheet = Image.new("RGB", (COLUMNS * TILE, rows * (TILE + LABEL)), (255, 255, 255))
     draw = ImageDraw.Draw(sheet)

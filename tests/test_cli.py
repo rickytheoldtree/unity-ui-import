@@ -28,9 +28,9 @@ class CliTests(unittest.TestCase):
     def test_inspect_accepts_every_kind_of_source(self):
         code, text, _ = run("inspect", self.root / "page.psd")
         self.assertEqual(code, 0)
-        self.assertIn("1 处隐藏内容：l_50 隐藏", text)
-        (self.root / "page.html").write_text("<title>测试页</title><button id=go>开始</button><canvas></canvas>", encoding="utf-8")
-        self.assertIn("#go 开始", run("inspect", self.root / "page.html")[1])
+        self.assertIn("1 hidden items: l_50 Hidden", text)
+        (self.root / "page.html").write_text("<title>Test page</title><button id=go>Start</button><canvas></canvas>", encoding="utf-8")
+        self.assertIn("#go Start", run("inspect", self.root / "page.html")[1])
         Image.new("RGBA", (20, 10), "red").save(self.root / "a.png")
         self.assertIn("a.png  20×10", run("inspect", self.root / "a.png")[1])
         self.assertIn("a.png  20×10", run("inspect", self.root)[1])
@@ -45,9 +45,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(text)["images"], 1)
 
     def test_mistakes_are_explained_without_a_traceback(self):
-        for args, message in ((("inspect", self.root / "none.psd"), "找不到文件"),
-                              (("export", self.root / "page.psd", "-o", self.root / "x", "--layers", "l_30", "--show", "l_50"), "不能和 --show"),
-                              (("export", self.root / "page.psd", "-o", self.root / "x", "--native"), "--layers 或 --hidden")):
+        for args, message in ((("inspect", self.root / "none.psd"), "File not found"),
+                              (("export", self.root / "page.psd", "-o", self.root / "x", "--layers", "l_30", "--show", "l_50"), "cannot be combined with --show"),
+                              (("export", self.root / "page.psd", "-o", self.root / "x", "--native"), "--layers or --hidden")):
             code, _, error = run(*args)
             self.assertEqual(code, 1)
             self.assertIn(message, error)

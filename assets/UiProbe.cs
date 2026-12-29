@@ -76,14 +76,14 @@ public static class UiProbe
 
     public static void Dump() => Run(() =>
     {
-        var text = new StringBuilder("每行：节点  [x,y 宽×高]（画布像素，左上角为原点）  锚点 轴心 位置 尺寸 缩放；(-) 表示未激活。\n");
+        var text = new StringBuilder("Each line: node  [x,y width×height] (canvas pixels, origin at the top left)  anchor pivot pos size scale; (-) means inactive.\n");
         foreach (var path in Argument("-uiPrefab").Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries))
         {
             var size = CanvasSize();
             var canvas = Open(path, ref size, out var instance);
             try
             {
-                text.Append($"\n== {path}  画布 {size.x}×{size.y}\n");
+                text.Append($"\n== {path}  canvas {size.x}×{size.y}\n");
                 Walk(instance.transform, 0, (RectTransform)canvas.transform, instance.transform, text);
             }
             finally
@@ -113,7 +113,7 @@ public static class UiProbe
         var args = Environment.GetCommandLineArgs();
         var index = Array.IndexOf(args, name);
         if (index >= 0 && index + 1 < args.Length) return args[index + 1];
-        return fallback ?? throw new ArgumentException("缺少参数 " + name);
+        return fallback ?? throw new ArgumentException("Missing argument " + name);
     }
 
     private static Vector2Int CanvasSize()
@@ -126,9 +126,9 @@ public static class UiProbe
     private static Canvas Open(string path, ref Vector2Int size, out GameObject instance)
     {
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-        if (prefab == null || !(prefab.transform is RectTransform source)) throw new InvalidOperationException("不是 UI 预制体：" + path);
+        if (prefab == null || !(prefab.transform is RectTransform source)) throw new InvalidOperationException("Not a UI prefab: " + path);
         if (size.x <= 0) size = new Vector2Int(Mathf.RoundToInt(source.rect.width), Mathf.RoundToInt(source.rect.height));
-        if (size.x <= 0 || size.y <= 0 || size.x > 8192 || size.y > 8192) throw new InvalidOperationException("根节点没有固定尺寸，请用 -uiCanvas 指定画布：" + path);
+        if (size.x <= 0 || size.y <= 0 || size.x > 8192 || size.y > 8192) throw new InvalidOperationException("The root has no fixed size; set the canvas with -uiCanvas: " + path);
         var canvas = new GameObject("UiProbeCanvas", typeof(RectTransform), typeof(Canvas)).GetComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         ((RectTransform)canvas.transform).sizeDelta = size;
@@ -156,20 +156,20 @@ public static class UiProbe
             rect.GetWorldCorners(corners);
             Vector2 min = canvas.InverseTransformPoint(corners[0]), max = canvas.InverseTransformPoint(corners[2]), size = canvas.rect.size;
             text.Append($"  [{min.x + size.x / 2:0.#},{size.y / 2 - max.y:0.#} {max.x - min.x:0.#}×{max.y - min.y:0.#}]");
-            text.Append(rect.anchorMin == rect.anchorMax ? $"  锚{Vec(rect.anchorMin)}" : $"  锚{Vec(rect.anchorMin)}-{Vec(rect.anchorMax)}");
-            text.Append($" 轴{Vec(rect.pivot)} 位{Vec(rect.anchoredPosition)} 尺{Vec(rect.sizeDelta)}");
-            if (rect.localScale != Vector3.one) text.Append($" 缩{Vec(rect.localScale)}");
-            if (rect.localEulerAngles != Vector3.zero) text.Append($" 转{rect.localEulerAngles.z:0.##}");
+            text.Append(rect.anchorMin == rect.anchorMax ? $"  anchor{Vec(rect.anchorMin)}" : $"  anchor{Vec(rect.anchorMin)}-{Vec(rect.anchorMax)}");
+            text.Append($" pivot{Vec(rect.pivot)} pos{Vec(rect.anchoredPosition)} size{Vec(rect.sizeDelta)}");
+            if (rect.localScale != Vector3.one) text.Append($" scale{Vec(rect.localScale)}");
+            if (rect.localEulerAngles != Vector3.zero) text.Append($" rotation {rect.localEulerAngles.z:0.##}");
         }
         if (transform != root && PrefabUtility.IsAnyPrefabInstanceRoot(transform.gameObject))
-            text.Append("  预制体 " + AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(transform.gameObject)));
+            text.Append("  prefab " + AssetDatabase.GetAssetPath(PrefabUtility.GetCorrespondingObjectFromSource(transform.gameObject)));
         text.Append('\n');
         foreach (var component in transform.GetComponents<Component>())
         {
             if (component is Transform || component is CanvasRenderer) continue;
-            text.Append(indent).Append("  · ").Append(component == null ? "丢失的脚本" : component.GetType().Name);
+            text.Append(indent).Append("  · ").Append(component == null ? "missing script" : component.GetType().Name);
             if (component is Image image)
-                text.Append($"  {Reference(image.sprite, root)}  {image.type}  #{ColorUtility.ToHtmlStringRGBA(image.color)}{(image.raycastTarget ? "  可点" : "")}");
+                text.Append($"  {Reference(image.sprite, root)}  {image.type}  #{ColorUtility.ToHtmlStringRGBA(image.color)}{(image.raycastTarget ? "  raycast" : "")}");
             else if (component != null) text.Append("  " + string.Join("  ", Settings(component, root)));
             text.Append('\n');
         }
@@ -219,7 +219,7 @@ public static class UiProbe
     // Assets as project paths; objects of the same prefab as hierarchy paths.
     private static string Reference(Object value, Transform root)
     {
-        if (value == null) return "空";
+        if (value == null) return "none";
         var asset = AssetDatabase.GetAssetPath(value);
         if (!string.IsNullOrEmpty(asset)) return asset;
         var transform = value is Component component ? component.transform : (value as GameObject)?.transform;

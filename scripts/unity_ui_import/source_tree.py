@@ -106,11 +106,11 @@ def apply_visibility(document, show, hide):
                 walk(layer, chain)
     walk(document, ())
     if any("__" in node_id for node_id in (*show, *hide)):
-        raise ExportError("show/hide 只能切换主文档的图层；智能对象内部的图层请用 --layers 单独导出。")
+        raise ExportError("show/hide only work on layers of the main document; export layers inside a smart object with --layers.")
     unknown = set(show) | set(hide)
     unknown -= layers.keys()
     if unknown or set(show) & set(hide):
-        raise ExportError(f"show/hide 引用了不存在的图层，或同一图层既显示又隐藏：{sorted(unknown or set(show) & set(hide))}")
+        raise ExportError(f"show/hide refer to a layer that does not exist, or both show and hide the same one: {sorted(unknown or set(show) & set(hide))}")
     changed = {}
 
     def switch(layer, visible):
@@ -156,7 +156,7 @@ def _has_warp(smart):
     style = warp.get(b"warpStyle")
     style_name = getattr(style, "enum", b"warpNone")
     if style_name == b"warpCustom":
-        # Photoshop 也会把未变形的规则网格保存为 warpCustom。
+        # Photoshop also stores a regular, undeformed grid as warpCustom.
         envelope = warp.get(b"customEnvelopeWarp")
         points = envelope.get(b"meshPoints") if envelope else None
         xs = getattr(points.get(b"Hrzn"), "values", []) if points else []
@@ -204,17 +204,17 @@ class SourceTree:
                 node_id = "n_" + hashlib.sha256(node_id.encode()).hexdigest()
             node = SourceNode(layer, context, node_id, [*context.names, *names, layer.name])
             if local_id.startswith("f_"):
-                self.issue("UNSTABLE_SOURCE_ID", "图层缺少唯一 PSD ID；结构重排可能改变身份。", node_id)
+                self.issue("UNSTABLE_SOURCE_ID", "The layer has no unique PSD ID; reordering layers may change its identity.", node_id)
             self.raw.append(node)
             if len(self.raw) > self.max_nodes:
-                raise RuntimeError("展开后的图层超过 20000，请减小 smartDepth 或合并部分素材。")
+                raise RuntimeError("More than 20000 layers after expanding; lower smartDepth or merge some of them.")
             visible = inherited_visible and bool(layer.visible)
             if layer.is_group():
                 node.children = self._walk(layer, context, chain, (*names, layer.name), visible)
             elif layer.kind == "smartobject":
                 settings = self.overrides.get(node_id, {})
                 if not isinstance(settings, dict):
-                    raise ValueError(f"节点配置必须是对象：{node_id}")
+                    raise ValueError(f"The node config must be an object: {node_id}")
                 # Smart objects export whole by default (artists merge into one to mean "one image");
                 # smartDepth or a per-node expand=true opens them, up to the same 4-level limit.
                 wanted = settings.get("expand")
@@ -239,28 +239,28 @@ class SourceTree:
         if (layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or layer.clipping
                 or layer.has_clip_layers() or layer.blend_mode != BlendMode.NORMAL
                 or (layer.effects and layer.effects.enabled and len(layer.effects))):
-            node.smart_reason = "对象有外层蒙版、剪贴、透明度或效果依赖，保留为独立素材。"
+            node.smart_reason = "It has an outer mask, clipping, opacity or effects and stays one image."
         else:
             try:
                 smart = layer.smart_object
                 if smart.kind != "data":
-                    node.smart_reason = "链接型智能对象未自动读取外部路径，保留原始合成图。"
+                    node.smart_reason = "It is a linked smart object; external paths are not read, so it stays one image."
                 elif smart.detected_filetype not in ("psd", "psb", "8bpb", "8bps"):
-                    node.smart_reason = "内嵌内容不是 PSD/PSB，保留原始合成图。"
+                    node.smart_reason = "The embedded content is not a PSD/PSB, so it stays one image."
                 elif _has_warp(smart):
-                    node.smart_reason = "对象包含变形，保留原始合成图，避免内部元素错位。"
+                    node.smart_reason = "It is warped and stays one image, so nothing inside is misplaced."
                 else:
                     data = smart.data
                     identity = hashlib.sha256(data).hexdigest()
                     if identity not in self.parsed:
                         if data[:4] != b"8BPS":
-                            node.smart_reason = "内嵌文件不是有效的 Photoshop 文档。"
+                            node.smart_reason = "The embedded file is not a valid Photoshop document."
                         else:
                             width, height = int.from_bytes(data[18:22], "big"), int.from_bytes(data[14:18], "big")
                             if not width or not height or width * height > 32_000_000:
-                                node.smart_reason = "内嵌画布过大，保留原始合成图。"
+                                node.smart_reason = "The embedded canvas is too large, so it stays one image."
                             elif self.total_embedded_bytes + len(data) > 2 * 1024**3:
-                                node.smart_reason = "展开内嵌文档累计超过 2 GB，保留原始合成图。"
+                                node.smart_reason = "The expanded documents add up to more than 2 GB, so it stays one image."
                             else:
                                 self.parsed[identity] = PSDImage.open(io.BytesIO(data))
                                 self.total_embedded_bytes += len(data)
@@ -268,20 +268,20 @@ class SourceTree:
                     if embedded is not None:
                         transform = smart_transform(smart.transform_box, embedded.size, context.transform)
                         if transform is None:
-                            node.smart_reason = "对象含旋转、翻转或透视，保留原始合成图。"
+                            node.smart_reason = "It is rotated, flipped or in perspective and stays one image."
                         elif embedded.depth != 8 or embedded.color_mode.name != "RGB":
-                            node.smart_reason = "内嵌文档不是 RGB 8 bit，保留原始合成图。"
+                            node.smart_reason = "The embedded document is not RGB 8 bit, so it stays one image."
                         else:
                             child_context = SourceContext(embedded, transform, tuple(node.source_layer_path), node.id + "__",
                                                           tuple(node.names), context.depth + 1, context.clip)
                             mapped = child_context.map_box((0, 0, embedded.width, embedded.height))
                             child_context.clip = (max(context.clip[0], mapped[0]), max(context.clip[1], mapped[1]),
                                                   min(context.clip[2], mapped[2]), min(context.clip[3], mapped[3]))
-                            self.progress(f"展开智能对象：{layer.name}")
+                            self.progress(f"Expanding smart object: {layer.name}")
                             node.children = self._walk(embedded, child_context, (), (), visible)
                             node.expanded = bool(node.children)
             except (ValueError, KeyError, TypeError, AttributeError, OSError, NotImplementedError) as exc:
-                node.smart_reason = "内嵌内容无法展开，保留原始合成图：" + str(exc)
+                node.smart_reason = "The embedded content could not be expanded, so it stays one image: " + str(exc)
         if node.smart_reason:
             self.issue("SMART_OBJECT_KEPT", node.smart_reason, node.id, "info")
 

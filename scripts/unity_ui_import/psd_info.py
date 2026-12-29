@@ -24,7 +24,7 @@ def _embedded_size(layer) -> str:
     try:
         smart = layer.smart_object
         if smart.kind != "data":
-            return "链接文件"
+            return "linked file"
         data = smart.data
     except (ValueError, AttributeError):
         return ""
@@ -46,34 +46,34 @@ def describe_psd(source: str | Path, smart_depth: int = 0) -> str:
         for node in reversed(nodes):
             layer = node.layer
             left, top, right, bottom = (round(value) for value in node.box)
-            notes = [] if layer.visible else ["隐藏"]
+            notes = [] if layer.visible else ["hidden"]
             if layer.kind == "smartobject":
                 size = _embedded_size(layer)
-                notes.append("智能对象" + (f" 原始 {size}" if size else ""))
+                notes.append("smart object" + (f", original {size}" if size else ""))
             elif layer.kind not in ("pixel", "group"):
-                notes.append({"type": "文字", "shape": "形状"}.get(layer.kind, layer.kind))
+                notes.append({"type": "text"}.get(layer.kind, layer.kind))
             if layer.kind == "type":
                 text = _text(layer)
                 notes.append(json.dumps(text["content"], ensure_ascii=False) + f" {text['font']} {text['fontSize']:.1f} "
                              + hex_color(text["color"][key] for key in "rgb"))
             if layer.opacity != 255:
-                notes.append(f"不透明度 {layer.opacity / 255:.0%}")
+                notes.append(f"opacity {layer.opacity / 255:.0%}")
             if layer.blend_mode.name not in ("NORMAL", "PASS_THROUGH"):
-                notes.append("混合 " + layer.blend_mode.name)
+                notes.append("blend " + layer.blend_mode.name)
             if layer.clipping:
-                notes.append("剪贴层")
+                notes.append("clipped")
             if layer.has_mask() or layer.has_vector_mask():
-                notes.append("蒙版")
+                notes.append("mask")
             if _effectful(layer):
-                notes.append("效果 " + "/".join(type(effect).__name__ for effect in layer.effects if effect.enabled))
+                notes.append("effects " + "/".join(type(effect).__name__ for effect in layer.effects if effect.enabled))
             lines.append(f"{'  ' * level}{node.id}  {layer.name}{'/' if layer.is_group() else ''}  "
-                         f"{left},{top} {right - left}×{bottom - top}" + (f"  [{'；'.join(notes)}]" if notes else ""))
+                         f"{left},{top} {right - left}×{bottom - top}" + (f"  [{'; '.join(notes)}]" if notes else ""))
             walk(node.children, level + 1)
     walk(tree.children, 0)
-    head = [f"{source.name}：{psd.width}×{psd.height}，{len(tree.raw)} 个图层。每行：ID  名称  x,y 宽×高（画布像素，左上角为原点），前面的图层在上。"]
+    head = [f"{source.name}: {psd.width}×{psd.height}, {len(tree.raw)} layers. Each line: ID  name  x,y width×height (canvas pixels, origin at the top left); front layers come first."]
     if hidden:
-        head.append(f"普通导出不含 {len(hidden)} 处隐藏内容：" + "、".join(f"{node.id} {node.layer.name}" for node in hidden)
-                    + "。要单独取图用 export --layers 或 --hidden，要导出另一个状态用 export --show/--hide。")
+        head.append(f"A plain export leaves out {len(hidden)} hidden items: " + ", ".join(f"{node.id} {node.layer.name}" for node in hidden)
+                    + ". Take single images with export --layers or --hidden, and another state with export --show/--hide.")
     return "\n".join(head + lines)
 
 
@@ -99,7 +99,7 @@ def _facts(node) -> dict:
     layer = node.layer
     return {"name": layer.name, "path": " / ".join(node.names), "rect": [round(value) for value in node.box],
             "visible": bool(layer.visible), "opacity": layer.opacity, "blend": layer.blend_mode.name,
-            "fill": layer.fill_opacity, "style": layer_style(layer),
+            "fillOpacity": layer.fill_opacity, "style": layer_style(layer),
             "effects": [effect.descriptor.tobytes() for effect in layer.effects if effect.enabled] if _effectful(layer) else [],
             "text": layer.text if layer.kind == "type" else None, "pixels": None if layer.is_group() else _digest(layer)}
 
@@ -130,23 +130,21 @@ def diff_psd(old: str | Path, new: str | Path, output: str | Path | None = None)
         first, second = facts[0][key], facts[1][key]
         if before[key].layer.kind == after[key].layer.kind and (first["text"] or first["rect"]) == (second["text"] or second["rect"]):
             pairs[key] = key
-    labels = {"name": "改名", "rect": "位置或尺寸", "visible": "显隐", "opacity": "不透明度", "fill": "填充不透明度", "blend": "混合模式",
-              "effects": "效果", "text": "文字内容", "pixels": "画面"}
+    compared = ("name", "rect", "visible", "opacity", "fillOpacity", "blend", "effects", "text", "pixels")
     changed = []
     for key, other in pairs.items():
         first, second = facts[0][key], facts[1][other]
         # A group's box only follows its children.
-        fields = [field for field in labels if first[field] != second[field] and not (field == "rect" and before[key].layer.is_group())]
-        values = style_changes(first["style"], second["style"])
-        if values and "effects" in fields:
-            # The values already say what changed in the effects.
-            fields.remove("effects")
-        if fields or values:
-            changed.append({"old": key, "new": other, "name": second["path"],
-                            "changes": [labels[field] for field in fields] + (["样式"] if values else []),
+        fields = [field for field in compared if first[field] != second[field] and not (field == "rect" and before[key].layer.is_group())]
+        style = style_changes(first["style"], second["style"])
+        if style:
+            # The style already says what changed in the effects.
+            fields = [field for field in fields if field != "effects"] + ["style"]
+        if fields:
+            changed.append({"old": key, "new": other, "name": second["path"], "changes": fields,
                             **({"oldName": first["name"]} if "name" in fields else {}),
-                            **{field: [first[field], second[field]] for field in fields if field not in ("name", "pixels", "effects")},
-                            **({"values": values} if values else {})})
+                            **{field: [first[field], second[field]] for field in fields if field not in ("name", "pixels", "effects", "style")},
+                            **({"style": style} if style else {})})
     order = {key: number for number, key in enumerate(after)}
     changed.sort(key=lambda entry: order[entry["new"]])
     result = {"old": str(old), "new": str(new), "canvas": [list(psd.size) for psd in documents],
@@ -159,21 +157,21 @@ def diff_psd(old: str | Path, new: str | Path, output: str | Path | None = None)
     rows, real = [], []
     for entry in changed:
         drawn = not after[entry["new"]].layer.is_group() and not isinstance(after[entry["new"]].layer, AdjustmentLayer)
-        if drawn and {"画面", "效果", "样式", "文字内容"} & set(entry["changes"]):
+        if drawn and {"pixels", "effects", "style", "text"} & set(entry["changes"]):
             images = [_picture(before[entry["old"]]), _picture(after[entry["new"]])]
             error = compare(*images)[0] if all(images) and all(body_box(image) for image in images) else float(images[0] != images[1])
             if error <= 0.01:
-                entry["changes"] = [change for change in entry["changes"] if change not in ("画面", "效果")]
+                entry["changes"] = [change for change in entry["changes"] if change not in ("pixels", "effects")]
             else:
                 entry["visualDifference"] = round(error, 4)
-            if error > 0.01 or "样式" in entry["changes"]:
+            if error > 0.01 or "style" in entry["changes"]:
                 rows.append((f"{entry['old']} → {entry['new']}  {entry['name']}", images))
         if entry["changes"]:
             real.append(entry)
     result["changed"] = real
     for entry in result["added"] if output else []:
         if not after[entry["new"]].layer.is_group():
-            rows.append((f"新增 {entry['new']}  {entry['name']}", [None, _picture(after[entry["new"]])]))
+            rows.append((f"added {entry['new']}  {entry['name']}", [None, _picture(after[entry["new"]])]))
     if output and rows:
         _sheet(rows, Path(output))
         result["sheet"] = str(output)

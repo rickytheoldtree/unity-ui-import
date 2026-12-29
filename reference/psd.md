@@ -1,23 +1,24 @@
-# PSD：比较两版、控制怎么切
+# PSD: compare two versions, control the slicing
 
-## 比较两版
+## Compare two versions
 
-`diff` 按图层 ID 配对，其次按名字和内容，给出 `added`、`removed`、`changed`。`changed` 每项的字段：
+`diff` pairs layers by Photoshop layer ID, then by name and content, and returns `added`, `removed` and `changed`. Fields of a `changed` entry:
 
-| 字段 | 含义 |
+| Field | Meaning |
 | --- | --- |
-| `changes` | 改了哪几样：改名、位置或尺寸、显隐、不透明度、混合模式、文字内容、样式、画面、效果 |
-| `values` | “样式”的明细，`[旧, 新]`。文字：颜色、字体、字号、对齐；形状：填充、形状描边；图层效果：投影、描边、发光、叠加等的颜色和参数。`null` 表示没有这个效果。一段文字混用几种样式时用 `/` 隔开 |
-| `rect`、`visible`、`opacity`、`text` 等 | 其他改动的 `[旧, 新]` |
-| `visualDifference` | 画面差多少，0 到 1。有 `values` 而没有它，说明设置改了但画面几乎看不出，例如很淡的投影，或颜色被叠加效果盖住 |
+| `changes` | What changed: `name`, `rect` (moved or resized), `visible`, `opacity`, `fillOpacity`, `blend` (blend mode), `text` (content), `pixels` (the picture), `style` (settings), `effects` (an effect detail that `style` does not cover) |
+| `style` | The settings that changed, each as `[old, new]`: `text color`, `text font`, `text size`, `text alignment`; `fill color`, `shape stroke color`, `shape stroke width`; for layer effects the effect and its parameter, such as `drop shadow opacity`, `stroke size`, `color overlay color`. An effect that was added or removed is one entry with all its parameters, and `null` on the side where it does not exist. A text that mixes styles lists them separated by `/` |
+| `rect`, `visible`, `opacity`, `text` and so on | `[old, new]` for that change |
+| `oldName` | The previous name, when the layer was renamed |
+| `visualDifference` | How different the pictures are, 0 to 1. `style` without it means a setting changed but the picture hardly did: a very faint shadow, or a colour hidden under an overlay effect |
 
-- 重新保存带来的数据变化已经滤掉，不会报。
-- 只有“画面”、没有 `values`：美术重画了，或改的是智能对象里面的内容，看 `--sheet` 的对比图。
-- 相同的改动常常落在很多图层上，先归纳成几条再动手。
+- Data that only changed because the file was saved again is filtered out.
+- `pixels` without `style`: the art was redrawn, or the change is inside a smart object. Look at the `--sheet` picture.
+- One change often lands on many layers. Sum it up into a few points before you start.
 
-## 控制怎么切
+## Control the slicing
 
-`export --config <json>` 改变整页导出的切法。改完导出到原来的目录，节点 ID 不变。
+`export --config <json>` changes how a whole-page export is cut. Export into the same folder again and node IDs stay the same.
 
 ```json
 {
@@ -32,29 +33,29 @@
 }
 ```
 
-| 字段 | 作用 |
+| Field | Effect |
 | --- | --- |
-| `merge: true` | 整个分组合成一张图 |
-| `merge: false` | 把自动合并的分组拆开 |
-| `effectsOn` | 和 `merge: false` 同用：分组自带的样式（如外发光）只画在这些子层上，通常是卡片底框 |
-| `expand: true` | 展开这个智能对象。默认不展开：美术把内容并成智能对象，就是想要一张图 |
-| `ignore: true` | 不导出 |
-| `name`、`border` | 名字和九宫格（左、上、右、下），`import` 会沿用 |
+| `merge: true` | Turn the whole group into one image |
+| `merge: false` | Split a group that was merged automatically |
+| `effectsOn` | Used with `merge: false`: draw the group's own style (an outer glow, for example) only on these children, usually the card's base frame |
+| `expand: true` | Expand this smart object. They stay whole by default: the artist made it a smart object because it should be one image |
+| `ignore: true` | Don't export |
+| `name`, `border` | Name and 9-slice border (left, top, right, bottom); `import` picks them up |
 
-`show`、`hide`（图层 ID 列表）和命令行的 `--show`、`--hide` 相同。智能对象里面的图层 ID 形如 `l_293__l_935`，用 `inspect --smart-depth 1` 查看；可以直接用 `--layers` 取。
+`show` and `hide` (lists of layer IDs) do the same as `--show` and `--hide` on the command line. Layers inside a smart object have IDs like `l_293__l_935`; list them with `inspect --smart-depth 1` and take them directly with `--layers`.
 
-## 报告里的提示
+## Messages in the report
 
-| 代码 | 含义 |
+| Code | Meaning |
 | --- | --- |
-| `AUTO_MERGED` | 分组带透明度、蒙版、样式或剪贴层，拆开会变样，所以合成了一张。确实要拆就写 `merge: false`，再加 `--photoshop` |
-| `BACKDROP_MERGED` | 底部几层之间有混合模式，合成一张背景 `…_base`；上面的图层不受影响 |
-| `MERGE_DISABLED` | 按配置拆开了，分组的透明度、蒙版、剪贴层不会保留，接入时要自己补 |
-| `SHOWN_BUT_COVERED` | `--show` 的图层被上面的挡住，把上面那个状态也 `--hide` |
-| `OUTSIDE_CANVAS` | 图层超出画布，图在画布边缘被裁掉 |
-| `PARENT_STYLE` | 单独取的图层，所在分组还有透明度、蒙版或样式，没算进这张图 |
-| `VISUAL_DIFFERENCE` | 切图拼回去和 PSD 的合成图不一样。先试 `--photoshop`，再看 `difference.png` 是哪里 |
+| `AUTO_MERGED` | The group has opacity, a mask, a style or clipped layers and would look different when split, so it became one image. If it really has to be split, set `merge: false` and add `--photoshop` |
+| `BACKDROP_MERGED` | The lowest layers use blend modes and became one background, `…_base`; the layers above are not affected |
+| `MERGE_DISABLED` | Split as configured. The group's opacity, mask and clipping are not kept; rebuild them in Unity |
+| `SHOWN_BUT_COVERED` | A layer from `--show` lies under another one; `--hide` the state above it as well |
+| `OUTSIDE_CANVAS` | The layer reaches beyond the canvas and its image is cut at the edge |
+| `PARENT_STYLE` | A layer taken on its own sits in a group with opacity, a mask or a style, which is not in this image |
+| `VISUAL_DIFFERENCE` | The slices put back together differ from the PSD's own composite. Try `--photoshop` first, then see in `difference.png` where |
 
-`differentFromPhotoshop` 在用过 `--photoshop` 后仍有 1% 以上时，看 `difference.png`，确认差异不在要用的图上。
+If `differentFromPhotoshop` is still above 1% after `--photoshop`, open `difference.png` and make sure the difference is not in an image you need.
 
-`--photoshop` 只重画含效果的图，一般半分钟到一分钟，Photoshop 窗口可能出现。它要求这份 PSD 没有未保存的修改。
+`--photoshop` redraws only the images with effects, usually in half a minute to a minute, and the Photoshop window may appear. The PSD must not have unsaved changes in Photoshop.

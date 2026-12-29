@@ -52,10 +52,10 @@ class CompareTests(unittest.TestCase):
     def test_areas_and_different_proportions(self):
         wide = Image.new("RGB", (500, 400))
         wide.paste(page(), (100, 0))
-        with self.assertRaisesRegex(ExportError, "宽高比不同"):
+        with self.assertRaisesRegex(ExportError, "different aspect ratios"):
             self.compare(wide)
         self.assertEqual(self.compare(wide, shot_area="100,0,300,400")["regions"], [])
-        with self.assertRaisesRegex(ExportError, "超出图片"):
+        with self.assertRaisesRegex(ExportError, "outside the image"):
             self.compare(wide, shot_area="300,0,300,400")
 
 

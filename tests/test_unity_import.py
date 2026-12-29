@@ -137,7 +137,7 @@ class ImportTests(unittest.TestCase):
 
         def similar():
             rows = self.run_import(to="Assets/UI/Mail")["images"]
-            return [row["id"] for row in rows if any(note.startswith("SIMILAR：Assets/UI/Common/Close.png") for note in row.get("notes", []))]
+            return [row["id"] for row in rows if any(note.startswith("SIMILAR: Assets/UI/Common/Close.png") for note in row.get("notes", []))]
         self.assertEqual(similar(), ["Same"])
         with patch("unity_ui_import.matching.MOVES", [(0, 0, 0, 0)]):
             self.assertEqual(similar(), [])
@@ -152,7 +152,7 @@ class ImportTests(unittest.TestCase):
         row = report["images"][0]
         self.assertEqual(row["guid"], self.guid)
         self.assertEqual(row["usedBy"], ["Assets/UI/A.prefab", "Assets/UI/B.prefab"])
-        self.assertEqual([note.split("：")[0] for note in row["notes"]], ["SIZE_CHANGED", "SHARED"])
+        self.assertEqual([note.split(":")[0] for note in row["notes"]], ["SIZE_CHANGED", "SHARED"])
         self.assertEqual(meta.read_bytes(), before)
         self.assertEqual((self.project.root / row["path"]).read_bytes(), (self.art / "x.png").read_bytes())
         report = self.run_import(decisions={"x": {"replace": "Assets/UI/Shop/Sprites/Panel.png"}}, apply=True)
@@ -174,7 +174,7 @@ class ImportTests(unittest.TestCase):
                 if len(calls) == 4:
                     raise OSError("disk full")
             return real(source, target)
-        with patch("unity_ui_import.unity_import.os.replace", side_effect=fail_late), self.assertRaisesRegex(ExportError, "已恢复原状"):
+        with patch("unity_ui_import.unity_import.os.replace", side_effect=fail_late), self.assertRaisesRegex(ExportError, "everything was restored"):
             self.run_import(to="Assets/UI/Mail", apply=True)
         self.assertEqual(self.project.files(), before)
         self.assertFalse((self.project.root / "Assets/UI/Mail").exists())
@@ -183,9 +183,9 @@ class ImportTests(unittest.TestCase):
         picture(2).save(self.art / "图层 32.png")
         picture(3).save(self.art / "panel.png")
         report = self.run_import(to="Assets/UI/Mail", decisions={"图层 32": {"name": "Panel"}})
-        self.assertIn("和这次的 panel 重名", report["images"][1]["problems"][0])
+        self.assertIn("same name as panel in this run", report["images"][1]["problems"][0])
         report = self.run_import(to="Assets/UI/Shop/Sprites")
-        problems = {row["id"]: row["problems"][0].split("：")[0] for row in report["images"]}
+        problems = {row["id"]: row["problems"][0].split(":")[0] for row in report["images"]}
         self.assertEqual(problems, {"图层 32": "NAME", "panel": "NAME_TAKEN"})
         report = self.run_import(to="Assets/UI/Shop/Sprites", decisions={"图层 32": {"name": "Star"}, "panel": {"name": "Board"}})
         self.assertEqual(report["blocked"], [])
@@ -195,7 +195,7 @@ class ImportTests(unittest.TestCase):
             picture(len(name) + ord(name[0])).save(self.art / f"{name}.png")
         report = self.run_import(to="Assets/UI/Mail", only=["One"], decisions={"One": {"name": "First"}, "Two": {"name": "Second"}})
         self.assertEqual([row["path"] for row in report["images"]], ["Assets/UI/Mail/First.png"])
-        with self.assertRaisesRegex(ExportError, "没有对应的图"):
+        with self.assertRaisesRegex(ExportError, "fits no image"):
             self.run_import(to="Assets/UI/Mail", decisions={"Three": {"skip": True}})
 
     def test_atlas_and_texture_limit_are_reported(self):
@@ -219,7 +219,7 @@ class ImportTests(unittest.TestCase):
         self.run_import(to="Assets/UI/Mail", decisions={"*": {"trim": True, "scale": 0.5}}, apply=True)
         with Image.open(self.project.root / "Assets/UI/Mail/Coin.png") as written:
             self.assertEqual(written.size, (28, 18))
-        with self.assertRaisesRegex(ExportError, "变形"):
+        with self.assertRaisesRegex(ExportError, "distorted"):
             self.run_import(to="Assets/UI/Other", decisions={"Coin": {"size": [50, 10]}})
 
     def test_package_is_imported_once_per_picture_with_positions(self):
@@ -229,7 +229,7 @@ class ImportTests(unittest.TestCase):
         rows = {row["id"]: row for row in report["images"]}
         self.assertEqual(rows["l_30"]["rects"], {"l_30": [30, 60, 50, 40]})
         self.assertEqual(rows["l_30"]["path"], "Assets/UI/Mail/Red.png")
-        with self.assertRaisesRegex(ExportError, "先用 export"):
+        with self.assertRaisesRegex(ExportError, "has to be exported first"):
             self.run_import(self.base / "page.psd", to="Assets/UI/Mail")
 
     def test_zip_with_chinese_names(self):

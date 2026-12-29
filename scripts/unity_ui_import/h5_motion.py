@@ -101,9 +101,9 @@ class Builder:
         self.blends: set[str] = set()
         self.work: list[str] = []
         self.motion = {"fps": FPS, "frames": len(frames),
-                       "note": "坐标原点在左上角，y 向下；x、y 是图的中心，scale 相对于导出的图片尺寸，rotation 为顺时针角度。"
-                               "只写一个值的通道全程不变，列表是逐帧的值，null 表示没有显示。同一 space 里的 tracks 按 z 从后到前排列；"
-                               "带 onPage 的 space 是页面上的一块画布，它的 z 与 page 里的 tracks 比较。",
+                       "note": "The origin is at the top left, y goes down; x and y are the centre of the image, scale is relative to the exported image size, rotation is in degrees clockwise. "
+                               "A channel with a single value never changes, a list has one value per frame, null means not shown. Tracks in one space are ordered by z from back to front; "
+                               "a space with onPage is a canvas on the page, and its z compares with the tracks in page.",
                        "spaces": {"page": {"size": list(size)}}, "tracks": [], "particles": [], "meshes": [], "cssAnimations": [], "texts": []}
 
     # --- pictures ---
@@ -178,7 +178,7 @@ class Builder:
                 if item.get("texture"):
                     self._picture(document, number)
             if summary["webgl"]:
-                self.work.append("用到 WebGL：贴图已尽量取出，动作和着色效果取不到，需要看参考帧重写。")
+                self.work.append("Uses WebGL: textures were extracted where possible, but motion and shading cannot be; rebuild them from the reference frames.")
             for target in sorted(targets):
                 item = summary["things"][target]
                 missing = max(unexplained.get((document, target), [1 if item["codeDrawn"] else 0]))
@@ -186,25 +186,25 @@ class Builder:
                 canvases.append({"id": name, "size": item["size"], "onPage": shown, "notFromPictures": f"{missing:.1%}",
                                  **({"codeDrawn": item["codeDrawn"]} if item["codeDrawn"] else {})})
                 if shown and missing > 0.03:
-                    self.work.append(f"画布 {name} 最多有 {missing:.0%} 的画面不只是贴图：代码画的图形、文字、整屏压暗，或遮罩裁切。对照参考帧在 Unity 重写，或用 --sequence 导出序列帧。")
+                    self.work.append(f"Up to {missing:.0%} of canvas {name} is more than plain images: shapes drawn by code, text, dimming or masking. Rebuild it in Unity from the reference frames, or export an image sequence with --sequence.")
         self.motion["tracks"].sort(key=lambda track: (track["space"], track["z"]))
         self.nodes.sort(key=lambda node: self.placed.get(node["id"], (math.inf, 0)))
         if any("image" in track for track in self.motion["tracks"]):
-            self.work.append("部分画面先画到中间画布，再整张贴出去（轨迹里写 image 而不是 part）：中间画布里的动作要叠加它自己的位置。")
+            self.work.append("Some content is drawn to an intermediate canvas first and then drawn as a whole (the track has image instead of part): add the position of that canvas to the motion inside it.")
         blends = sorted(self.blends - {"source-over", "normal"})
         # These cut one picture by another instead of adding light.
         cuts = [blend for blend in blends if blend.startswith(("source-", "destination-", "copy", "xor"))]
         if cuts:
-            self.work.append(f"有贴图被当作遮罩使用（{'、'.join(cuts)}）：Unity 里用 Mask，或把裁好的结果做成图。")
+            self.work.append(f"Some images are used as masks ({', '.join(cuts)}): use a Mask in Unity, or bake the masked result into an image.")
         if len(cuts) < len(blends):
-            self.work.append(f"用到混合模式 {'、'.join(blend for blend in blends if blend not in cuts)}：Unity 里需要对应的叠加材质。")
+            self.work.append(f"Uses the blend modes {', '.join(blend for blend in blends if blend not in cuts)}: Unity needs a matching material.")
         if self.motion["meshes"]:
-            self.work.append("有图片被切成很多小块做变形（见 meshes）：需要网格变形或骨骼，不能直接照搬轨迹。")
+            self.work.append("Some images are cut into many small deformed pieces (see meshes): this needs mesh deformation or bones, the tracks cannot be copied as they are.")
         if any(track.get("skewed") for track in self.motion["tracks"]):
-            self.work.append("有轨迹带斜切（skewed）：Unity 的位移、旋转、缩放表达不了，需要网格变形或近似处理。")
+            self.work.append("Some tracks are skewed: position, rotation and scale cannot express that in Unity; use mesh deformation or an approximation.")
         for key, entry in self.embedded.items():
             if key not in self.used:
-                self._add(("unused", key), entry["data"], [entry["name"]], note="没有直接出现在录制的画面里：可能没播到，也可能先被页面加工成了别的图")
+                self._add(("unused", key), entry["data"], [entry["name"]], note="never appears directly in the recording: it may not have been played, or the page turned it into another image first")
         moving = [entry for entry in map(ranges, self.motion["tracks"]) if entry]
         return {"imageNodeCount": len(self.nodes), "spriteCount": len(self.resources.assets), "canvases": canvases,
                 "images": [{"id": node["id"], "name": node["name"], "size": node["nativeSize"], **({"note": node["note"]} if "note" in node else {})}

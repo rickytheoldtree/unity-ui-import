@@ -74,7 +74,7 @@ class NativeJobTests(unittest.TestCase):
             (output / "native-render/result.json").write_text(json.dumps(result), encoding="utf-8")
             original = (output / "layout.json").read_bytes()
             prepare_job(output, automatic=True, all_nodes=True)
-            with self.assertRaisesRegex(ExportError, "上一次任务"):
+            with self.assertRaisesRegex(ExportError, "an earlier job"):
                 finalize_job(output)
             self.assertEqual((output / "layout.json").read_bytes(), original)
 
@@ -86,7 +86,7 @@ class NativeJobTests(unittest.TestCase):
             export_psd(source, output)
             layout = json.loads((output / "layout.json").read_text(encoding="utf-8"))
             self.assertTrue(all(node["nativeReasons"] == [] for node in layout["nodes"] if node["asset"]))
-            with self.assertRaisesRegex(ExportError, "没有需要 Photoshop"):
+            with self.assertRaisesRegex(ExportError, "No image needs Photoshop"):
                 prepare_job(output)
             images = [node for node in layout["nodes"] if node["asset"]]
             images[1]["nativeReasons"] = ["effects"]

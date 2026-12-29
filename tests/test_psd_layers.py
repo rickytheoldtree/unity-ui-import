@@ -80,7 +80,7 @@ class LayerTests(unittest.TestCase):
         with self.assertRaisesRegex(ExportError, "l_99"):
             export_layers(self.source, self.output, ["l_99"])
         self.edit(lambda psd: psd[2].delete_layer())
-        with self.assertRaisesRegex(ExportError, "没有隐藏内容"):
+        with self.assertRaisesRegex(ExportError, "no hidden content"):
             export_layers(self.source, self.output, hidden=True)
 
     def test_show_and_hide_export_another_state(self):
@@ -96,13 +96,13 @@ class LayerTests(unittest.TestCase):
 
     def test_shown_layer_beneath_the_state_it_replaces_is_reported(self):
         def add(psd):
-            locked = pixel(psd, "锁", (90, 90, 90, 255), (30, 30), 100, 200, 60)
+            locked = pixel(psd, "Locked", (90, 90, 90, 255), (30, 30), 100, 200, 60)
             locked.visible = False
-            pixel(psd, "解锁", (250, 200, 0, 255), (32, 32), 99, 199, 70)
+            pixel(psd, "Unlocked", (250, 200, 0, 255), (32, 32), 99, 199, 70)
         self.edit(add)
         report = export_psd(self.source, self.output, {"show": ["l_60"]})
         issue = next(issue for issue in report["issues"] if issue["code"] == "SHOWN_BUT_COVERED")
-        self.assertIn("l_70 解锁", issue["message"])
+        self.assertIn("l_70 Unlocked", issue["message"])
         report = export_psd(self.source, self.output, {"show": ["l_60"], "hide": ["l_70"]})
         self.assertNotIn("SHOWN_BUT_COVERED", [issue["code"] for issue in report["issues"]])
 
@@ -116,9 +116,9 @@ class LayerTests(unittest.TestCase):
 
     def test_blend_mode_merges_only_what_lies_below_it(self):
         def add(psd):
-            glow = pixel(psd, "光", (200, 200, 120, 255), (200, 300), 0, 0, 60)
+            glow = pixel(psd, "Glow", (200, 200, 120, 255), (200, 300), 0, 0, 60)
             glow.blend_mode = BlendMode.MULTIPLY
-            pixel(psd, "按钮", (250, 250, 0, 255), (30, 20), 100, 200, 70)
+            pixel(psd, "Button", (250, 250, 0, 255), (30, 20), 100, 200, 70)
         self.edit(add)
         report = export_psd(self.source, self.output)
         nodes = self.nodes()
@@ -131,8 +131,8 @@ class LayerTests(unittest.TestCase):
 
     def test_description_lists_layers_front_first(self):
         lines = describe_psd(self.source).splitlines()
-        self.assertTrue(lines[2].startswith("l_50  隐藏"))
-        self.assertIn("[隐藏]", lines[2])
+        self.assertTrue(lines[2].startswith("l_50  Hidden"))
+        self.assertIn("[hidden]", lines[2])
         self.assertTrue(any(line.startswith("  l_40") for line in lines))
 
     def test_diff_reports_real_changes_only(self):
@@ -141,17 +141,17 @@ class LayerTests(unittest.TestCase):
         def change(psd):
             group = psd[1]
             group[1].left += 7
-            psd[0].name = "底图"
+            psd[0].name = "Base"
             psd[2].delete_layer()
             added = Group.new(psd, "group")
-            added.name = "新组"
+            added.name = "New group"
             added.tagged_blocks.set_data(Tag.LAYER_ID, 80)
-            pixel(added, "角标", (250, 120, 0, 255), (12, 12), 180, 5, 81)
+            pixel(added, "Badge", (250, 120, 0, 255), (12, 12), 180, 5, 81)
         self.edit(change, new)
         result = diff_psd(self.source, new, self.root / "diff.png")
         self.assertEqual([entry["new"] for entry in result["added"]], ["l_80", "l_81"])
         self.assertEqual([entry["old"] for entry in result["removed"]], ["l_50"])
-        self.assertEqual({entry["new"]: entry["changes"] for entry in result["changed"]}, {"l_10": ["改名"], "l_40": ["位置或尺寸"]})
+        self.assertEqual({entry["new"]: entry["changes"] for entry in result["changed"]}, {"l_10": ["name"], "l_40": ["rect"]})
         self.assertTrue((self.root / "diff.png").is_file())
         same = diff_psd(self.source, self.source)
         self.assertEqual((same["added"], same["removed"], same["changed"]), ([], [], []))
@@ -161,13 +161,13 @@ class LayerTests(unittest.TestCase):
         self.edit(lambda psd: set_outline(psd[1][1], (54, 1, 94), 3))
         self.edit(lambda psd: set_outline(psd[1][1], (69, 15, 124), 4), new)
         entry, = diff_psd(self.source, new)["changed"]
-        self.assertEqual((entry["new"], entry["values"]), ("l_40", {"描边颜色": ["#36015E", "#450F7C"], "描边大小": [3.0, 4.0]}))
-        self.assertIn("样式", entry["changes"])
+        self.assertEqual((entry["new"], entry["style"]), ("l_40", {"stroke color": ["#36015E", "#450F7C"], "stroke size": [3.0, 4.0]}))
+        self.assertIn("style", entry["changes"])
         # An effect that went away is one entry; a switched-off list has no effects.
         self.edit(lambda psd: set_outline(psd[1][1], (54, 1, 94), 3, switch=False), new)
         entry, = diff_psd(self.source, new)["changed"]
-        self.assertEqual(entry["values"]["描边"][0]["颜色"], "#36015E")
-        self.assertIsNone(entry["values"]["描边"][1])
+        self.assertEqual(entry["style"]["stroke"][0]["color"], "#36015E")
+        self.assertIsNone(entry["style"]["stroke"][1])
 
     def test_layer_renamed_and_redrawn_in_place_stays_one_layer(self):
         new = self.root / "new.psd"
@@ -175,20 +175,20 @@ class LayerTests(unittest.TestCase):
         def change(psd):
             left, top, size = psd[2].left, psd[2].top, psd[2].size
             psd[2].delete_layer()
-            pixel(psd, "隐藏 拷贝", (255, 255, 0, 255), size, left, top, 50)
+            pixel(psd, "Hidden copy", (255, 255, 0, 255), size, left, top, 50)
         self.edit(change, new)
         result = diff_psd(self.source, new)
         self.assertEqual((result["added"], result["removed"]), ([], []))
         entry, = result["changed"]
-        self.assertEqual((entry["oldName"], entry["name"]), ("隐藏", "隐藏 拷贝"))
-        self.assertIn("画面", entry["changes"])
+        self.assertEqual((entry["oldName"], entry["name"]), ("Hidden", "Hidden copy"))
+        self.assertIn("pixels", entry["changes"])
 
     def test_text_settings(self):
         dark, light = (1, 54 / 255, 1 / 255, 94 / 255), (1, 1, 1, 1)
         old, new = layer_style(text_layer(("Music", 64, dark))), layer_style(text_layer(("Mu", 64, light), ("sic", 64, dark), scale=0.5))
-        self.assertEqual(old, {"文字": {"颜色": "#36015E", "字体": "Font", "字号": "64.0", "对齐": "center"}})
+        self.assertEqual(old, {"text": {"color": "#36015E", "font": "Font", "size": "64.0", "alignment": "center"}})
         # Scaling a text by free transform changes its size too.
-        self.assertEqual(style_changes(old, new), {"文字颜色": ["#36015E", "#FFFFFF / #36015E"], "文字字号": ["64.0", "32.0"]})
+        self.assertEqual(style_changes(old, new), {"text color": ["#36015E", "#FFFFFF / #36015E"], "text size": ["64.0", "32.0"]})
 
 
 if __name__ == "__main__":

@@ -118,19 +118,19 @@ def _native_reasons(layer, document) -> list[str]:
 def open_document(source: str | Path) -> tuple[Path, PSDImage]:
     source = Path(source).resolve()
     if not source.is_file() or source.suffix.lower() not in (".psd", ".psb"):
-        raise ExportError("请选择存在的分层 PSD 或 PSB 文件。")
+        raise ExportError("Choose an existing layered PSD or PSB file.")
     if source.stat().st_size > 4 * 1024 * 1024 * 1024:
-        raise ExportError("源文件超过 4 GB，请按页面拆分。")
+        raise ExportError("The file is larger than 4 GB; split it by page.")
     with source.open("rb") as handle:
         header = handle.read(26)
     if len(header) != 26 or header[:4] != b"8BPS":
-        raise ExportError("不是有效的 Photoshop 文档。")
+        raise ExportError("Not a valid Photoshop document.")
     width, height = int.from_bytes(header[18:22], "big"), int.from_bytes(header[14:18], "big")
     if not width or not height or width * height > 32_000_000:
-        raise ExportError("画布超过 3200 万像素限制，请按页面拆分。")
+        raise ExportError("The canvas is larger than 32 million pixels; split it by page.")
     psd = PSDImage.open(source)
     if psd.depth != 8 or psd.color_mode.name != "RGB":
-        raise ExportError("只支持 RGB、8 bit 文档；请在 Photoshop 转换后另存副本。")
+        raise ExportError("Only RGB, 8 bit documents are supported; convert it in Photoshop and save a copy.")
     return source, psd
 
 
@@ -234,12 +234,12 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     config = config or {}
     unknown = set(config) - {"schemaVersion", "nodes", "smartDepth", "show", "hide"}
     if unknown or config.get("schemaVersion", 1) != 1 or not isinstance(config.get("nodes", {}), dict):
-        raise ExportError(f"配置格式不正确或包含未知字段：{sorted(unknown)}")
+        raise ExportError(f"The config is malformed or has unknown fields: {sorted(unknown)}")
     smart_depth = config.get("smartDepth", 0)
     if type(smart_depth) is not int or not 0 <= smart_depth <= 4:
-        raise ExportError("smartDepth 必须是 0–4 的整数；0 表示保留智能对象整图。")
+        raise ExportError("smartDepth must be an integer from 0 to 4; 0 keeps smart objects whole.")
     output = Path(output).resolve()
-    notify("读取 PSD 图层…")
+    notify("Reading PSD layers…")
     source, psd = open_document(source)
     source_stat = source.stat()
     state = output_state(output, source)
@@ -259,7 +259,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     for item in tree.raw:
         layer = item.layer
         if layer.clipping and item.id in overrides:
-            raise ExportError(f"剪贴层 {item.id} 随基底素材导出，不能独立配置；请修改基底或导出分组。")
+            raise ExportError(f"Clipped layer {item.id} is exported with its base and cannot be configured on its own; change the base or the group.")
         raw_layers.append({"id": item.id, "sourceLayerId": int(layer.layer_id), "sourceName": layer.name,
                            "sourcePath": item.names, "sourceLayerPath": item.source_layer_path,
                            "kind": layer.kind, "visible": bool(layer.visible), "opacity": int(layer.opacity) / 255,
@@ -267,28 +267,28 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                            "bounds": _geometry(item.box), "text": _text(layer),
                            "smartExpanded": item.expanded, "smartFallbackReason": item.smart_reason})
         if isinstance(layer, AdjustmentLayer):
-            issue("ADJUSTMENT_LAYER", "第三方合成不完整支持调整图层；需要检查效果或使用 Photoshop 原生导出。", item.id)
+            issue("ADJUSTMENT_LAYER", "Adjustment layers are only partly supported; check the result or render with Photoshop.", item.id)
         if _effectful(layer):
-            issue("LAYER_EFFECTS", "含图层效果，需要检查参考图与重组图。", item.id)
+            issue("LAYER_EFFECTS", "Has layer effects; compare the reference picture with the reconstructed one.", item.id)
         if layer.kind == "artboard":
-            issue("ARTBOARD", "含画板，当前按整个文档画布导出。", item.id)
+            issue("ARTBOARD", "Has an artboard; the whole document canvas is exported.", item.id)
     if set(overrides) - known_ids:
-        raise ExportError(f"配置引用不存在的图层：{sorted(set(overrides) - known_ids)}")
+        raise ExportError(f"The config refers to layers that do not exist: {sorted(set(overrides) - known_ids)}")
     for node_id, value in overrides.items():
         if not isinstance(value, dict) or set(value) - NODE_OPTIONS:
-            raise ExportError(f"节点配置包含未知字段：{node_id}")
+            raise ExportError(f"The node config has unknown fields: {node_id}")
         if "effectsOn" in value and (value.get("merge") is not False or not isinstance(value["effectsOn"], list)
                                      or any(not isinstance(item, str) or item not in known_ids for item in value["effectsOn"])):
-            raise ExportError(f"{node_id}.effectsOn 只能与 merge=false 一起使用，并列出该分组内的节点 ID。")
+            raise ExportError(f"{node_id}.effectsOn only works with merge=false and must list node IDs inside that group.")
         for flag in ("merge", "ignore", "expand"):
             if flag in value and not isinstance(value[flag], bool):
-                raise ExportError(f"{node_id}.{flag} 必须是布尔值。")
+                raise ExportError(f"{node_id}.{flag} must be true or false.")
         if "border" in value and (not isinstance(value["border"], list) or len(value["border"]) != 4 or any(not isinstance(v, (int, float)) or v < 0 for v in value["border"])):
-            raise ExportError(f"{node_id}.border 必须是四个非负数（左、上、右、下）。")
+            raise ExportError(f"{node_id}.border must be four non-negative numbers (left, top, right, bottom).")
     hidden = [_hidden_entry(item) for item in tree.hidden()]
     asked = set(overrides) & {entry["id"] for entry in hidden}
     if asked:
-        raise ExportError(f"以下节点在 PSD 里是隐藏的：{sorted(asked)}。要按显示状态导出整页请加 --show，只要这几张图请用 --layers。")
+        raise ExportError(f"These nodes are hidden in the PSD: {sorted(asked)}. Add --show to export the page with them visible, or use --layers to get only these images.")
     with staging_folder(output) as staging:
         assembled = Image.new("RGBA", psd.size, (0, 0, 0, 0))
         resources = ResourceStore(staging)
@@ -321,7 +321,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                 if settings.get("merge") is False and (needed or carries):
                     # Explicitly split: Photoshop applies the group's own style to each isolated child, computed from
                     # that child alone. effectsOn limits it to the children that carry the group's outline.
-                    issue("MERGE_DISABLED", "已按配置拆开分组；分组自身的效果、透明度和蒙版只在 Photoshop 渲染中作用到子层，剪贴层和跨层混合不会保留。", node_id)
+                    issue("MERGE_DISABLED", "The group was split as configured. Its own effects, opacity and mask only reach the children when Photoshop renders them; clipping and blending across layers are not kept.", node_id)
                     if carries:
                         styles = styles + ((int(layer.layer_id), None if "effectsOn" not in settings else frozenset(settings["effectsOn"])),)
                     backdrop = 0
@@ -329,7 +329,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                     merge = carries or backdrop == len(item.children) or needed and not any(
                         child.layer.visible for child in item.children[backdrop:])
                 if merge:
-                    issue("AUTO_MERGED", "为保留蒙版、透明度或混合依赖，整个分组合并为一张图；原始子层信息另存。可在切图配置中设 merge=false 拆开。", node_id, "info")
+                    issue("AUTO_MERGED", "The whole group became one image to keep its mask, opacity or blending; the original children are listed in source-layers.json. Set merge=false in the config to split it.", node_id, "info")
             if group and not merge:
                 if not is_document:
                     nodes.append(_node(item, parent_id, settings, "group", psd, source.stem))
@@ -341,13 +341,13 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                     inherited = tuple((group, None if keep is None or child.id in keep else keep) for group, keep in styles)
                     emit(child, parent_id, visible, styles=inherited)
                 return
-            notify(f"渲染 {len(nodes) + 1}: {'文档合并' if is_document else layer.name}")
+            notify(f"Rendering {len(nodes) + 1}: {'whole document' if is_document else layer.name}")
             cache_key = (id(item.context.document), id(layer))
             if cache_key not in render_cache:
                 render_cache[cache_key] = _render(layer, item.context.document, bool(visibility))
             rendered, local_box = render_cache[cache_key]
             if rendered is None:
-                issue("EMPTY_RENDER", "此图层没有可导出的像素。", node_id)
+                issue("EMPTY_RENDER", "This layer has no pixels to export.", node_id)
                 return
             cropped, box = map_render(rendered, item.context, local_box)
             if cropped is None:
@@ -364,7 +364,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             assembled.alpha_composite(cropped, (box[0], box[1]))
             border = node["border"]
             if border[0] + border[2] > cropped.width or border[1] + border[3] > cropped.height:
-                raise ExportError(f"{node_id} 的九宫格边距超过切图尺寸。")
+                raise ExportError(f"The 9-slice border of {node_id} is larger than the slice.")
 
         def emit_backdrop(item, parent_id, count):
             """One image of the lowest children, which blend with each other."""
@@ -372,14 +372,14 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             node_id = ("document" if layer is psd else item.id) + "_base"
             applied_settings.add(node_id)
             names = [child.layer.name for child in lower if child.layer.visible]
-            notify(f"渲染 {len(nodes) + 1}: {' + '.join(names)}")
+            notify(f"Rendering {len(nodes) + 1}: {' + '.join(names)}")
             with hidden_while([child.layer for child in upper]):
                 rendered, box = _render(layer, item.context.document, ignore_preview=True)
                 reasons = _native_reasons(layer, psd)
             cropped, box = map_render(rendered, item.context, box) if rendered is not None else (None, None)
             if cropped is None:
                 return
-            issue("BACKDROP_MERGED", f"{'、'.join(names)} 之间有混合模式或调整层，合并为一张图；上面的图层仍然分开。", node_id, "info")
+            issue("BACKDROP_MERGED", f"{', '.join(names)} are linked by a blend mode or an adjustment layer and became one image; the layers above stay separate.", node_id, "info")
             node = _node(item, parent_id, overrides.get(node_id, {}), "image", psd, source.stem)
             node.update(id=node_id, sourceName=" + ".join(names), merged=True, nativeReasons=reasons,
                         hideLayerIds=[int(child.layer.layer_id) for child in upper if child.layer.visible])
@@ -392,22 +392,22 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
         emit(SourceNode(psd, tree.root_context, "document", [], tree.children), "")
         unapplied = set(overrides) - applied_settings
         if unapplied:
-            raise ExportError(f"以下配置节点位于已合并或隐藏的分组中，不能独立控制；请调整导出边界，或用 --layers 单独导出：{sorted(unapplied)}")
+            raise ExportError(f"These configured nodes are inside a group that is merged or hidden and cannot be controlled on their own; change what is merged, or export them with --layers: {sorted(unapplied)}")
         if not any(node["asset"] for node in nodes):
-            raise ExportError("没有可见的有效切图，请检查图层可见性和配置。")
+            raise ExportError("There is no visible slice; check layer visibility and the config.")
         assembled.save(staging / "reconstructed.png")
         comparison = None
-        notify("比较 PSD 缓存参考图与切图重组结果…")
+        notify("Comparing the picture stored in the PSD with the reconstructed one…")
         # Photoshop's stored composite shows the saved state only.
         reference = None if visibility else psd.topil(apply_icc=True)
         if visibility:
-            covered = [f"{node['id']} {node['sourceName']}（被 {'、'.join(other['id'] + ' ' + other['sourceName'] for other in above)} 挡住）"
+            covered = [f"{node['id']} {node['sourceName']} (covered by {', '.join(other['id'] + ' ' + other['sourceName'] for other in above)})"
                        for node, above in _covered(nodes, config.get("show", []), staging)]
             if covered:
-                issue("SHOWN_BUT_COVERED", "这些显示出来的图层基本看不见：" + "；".join(covered) + "。上面的图层如果是另一个状态，用 --hide 一起隐藏。")
-            issue("STATE_CHANGED", "已按要求切换图层显隐，PSD 里没有这个状态的合成图可比较；请看 reconstructed.png。", severity="info")
+                issue("SHOWN_BUT_COVERED", "These shown layers can hardly be seen: " + "; ".join(covered) + ". If the layers above belong to another state, --hide them too.")
+            issue("STATE_CHANGED", "Layer visibility was switched as asked. The PSD holds no picture of this state to compare with; look at reconstructed.png.", severity="info")
         elif reference is None:
-            issue("NO_REFERENCE", "PSD 没有缓存合成图；请启用最大兼容性另存后再检查。")
+            issue("NO_REFERENCE", "The PSD holds no composite picture; save it again with maximum compatibility to check the result.")
         else:
             reference = reference.convert("RGBA")
             reference.save(staging / "reference.png")
@@ -423,9 +423,9 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                 diff = np.minimum(255, delta[..., :3] * 255 * 4).astype(np.uint8)
                 Image.fromarray(diff).save(staging / "difference.png")
                 if fraction > 0.002:
-                    issue("VISUAL_DIFFERENCE", f"重组图与 PSD 缓存有 {fraction:.2%} 像素超过容差，请检查报告。")
+                    issue("VISUAL_DIFFERENCE", f"{fraction:.2%} of the pixels differ from the picture stored in the PSD by more than the tolerance; check the report.")
             else:
-                issue("REFERENCE_SIZE", "缓存参考图尺寸与画布不一致。")
+                issue("REFERENCE_SIZE", "The stored picture and the canvas have different sizes.")
         layout = {"schemaVersion": 1, "generator": f"unity-ui-import/{__version__}", "documentId": document_id,
                   "name": source.stem, "width": psd.width, "height": psd.height, "renderBackend": "psd-tools",
                   "origin": "topLeft", "units": "px", "colorSpace": "sRGB", "drawOrder": "backToFront",
@@ -433,7 +433,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                   "visibility": {str(key): value for key, value in visibility.items()},
                   "reviewRequired": any(item["severity"] == "warning" for item in issues), "issues": issues}
         if (source.stat().st_size, source.stat().st_mtime_ns) != (source_stat.st_size, source_stat.st_mtime_ns):
-            raise ExportError("导出期间 PSD 已被修改，请保存后重新导出。")
+            raise ExportError("The PSD changed during the export; save it and export again.")
         report = {"reviewRequired": layout["reviewRequired"], "nodeCount": len(nodes),
                   "spriteCount": len(resources.assets), "imageNodeCount": sum(bool(n["asset"]) for n in nodes),
                   "reusedImageCount": sum(bool(n["asset"]) for n in nodes) - len(resources.assets),
@@ -444,8 +444,8 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
         write_json(staging / "report.json", report)
         write_json(staging / ".ui-import-state.json", {"documentId": document_id, "sourcePath": str(source)})
         (staging / "report.html").write_text(report_html(layout, report, reference is not None), encoding="utf-8")
-    notify(f"完成：{report['spriteCount']} 张切图；{'需要检查效果报告' if layout['reviewRequired'] else '自动检查通过'}"
-           + (f"；另有 {len(hidden)} 处隐藏内容未导出" if hidden else ""))
+    notify(f"Done: {report['spriteCount']} slices; {'the report needs a look' if layout['reviewRequired'] else 'automatic checks passed'}"
+           + (f"; {len(hidden)} hidden items not exported" if hidden else ""))
     return {"output": str(output), **report}
 
 
@@ -454,15 +454,15 @@ def _embedded_image(layer) -> Image.Image:
     try:
         smart = layer.smart_object
         if smart.kind != "data":
-            raise ExportError(f"“{layer.name}”是链接型智能对象，PSD 里没有原图。")
+            raise ExportError(f"'{layer.name}' is a linked smart object; the PSD does not hold its original.")
         data = smart.data
     except ValueError as exc:
-        raise ExportError(f"“{layer.name}”里没有可读取的内嵌内容：{exc}") from exc
+        raise ExportError(f"'{layer.name}' holds no readable embedded content: {exc}") from exc
     if data[:4] != b"8BPS":
         try:
             return Image.open(io.BytesIO(data)).convert("RGBA")
         except OSError as exc:
-            raise ExportError(f"“{layer.name}”的内嵌内容不是图片，无法取原始尺寸。") from exc
+            raise ExportError(f"The embedded content of '{layer.name}' is not an image, so it has no original size.") from exc
     document = PSDImage.open(io.BytesIO(data))
     stored = document.topil(apply_icc=True)
     # Photoshop's stored composite is exact, but a file saved without transparency has a filled background there.
@@ -470,7 +470,7 @@ def _embedded_image(layer) -> Image.Image:
         return stored.convert("RGBA")
     rendered = document.composite(ignore_preview=True, apply_icc=True)
     if rendered is None:
-        raise ExportError(f"“{layer.name}”的内嵌文档没有可见内容。")
+        raise ExportError(f"The embedded document of '{layer.name}' has nothing visible.")
     return rendered.convert("RGBA")
 
 
@@ -482,7 +482,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
     export leaves out. native takes smart objects at the size of their embedded content."""
     notify = progress or (lambda message: None)
     output = Path(output).resolve()
-    notify("读取 PSD 图层…")
+    notify("Reading PSD layers…")
     source, psd = open_document(source)
     state = output_state(output, source)
     groups = [[part.strip() for part in pick.split("+")] for pick in picks or []]
@@ -501,10 +501,10 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
         groups += [[item.id] for item in tree.hidden() if [item.id] not in groups]
     unknown = {part for group in groups for part in group} - known.keys()
     if unknown:
-        reasons = [f"{item.id}：{item.smart_reason}" for item in tree.raw if item.smart_reason]
-        raise ExportError(f"PSD 里没有这些图层：{sorted(unknown)}。" + ("智能对象未能展开：" + "；".join(reasons) if reasons else "用 inspect 查看图层 ID。"))
+        reasons = [f"{item.id}: {item.smart_reason}" for item in tree.raw if item.smart_reason]
+        raise ExportError(f"The PSD has no such layers: {sorted(unknown)}. " + ("Smart objects that could not be expanded: " + "; ".join(reasons) if reasons else "Use inspect to see the layer IDs."))
     if not groups:
-        raise ExportError("没有要导出的图层。" + ("这份 PSD 没有隐藏内容。" if hidden else ""))
+        raise ExportError("No layers to export." + (" This PSD has no hidden content." if hidden else ""))
     order = {item.id: number for number, item in enumerate(tree.raw)}
     nodes = []
     with staging_folder(output) as staging:
@@ -513,7 +513,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
         for group in groups:
             items = sorted((known[node_id] for node_id in dict.fromkeys(group)), key=lambda item: order[item.id])
             first = items[0]
-            notify(f"渲染 {len(nodes) + 1}: {' + '.join(item.layer.name for item in items)}")
+            notify(f"Rendering {len(nodes) + 1}: {' + '.join(item.layer.name for item in items)}")
             reasons, size = set(), None
             if native and len(items) == 1 and first.layer.kind == "smartobject":
                 image, box = _embedded_image(first.layer), first.box
@@ -531,11 +531,11 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
                         sheet.alpha_composite(part, box[:2])
                     outside = item.box
                     if outside[0] < 0 or outside[1] < 0 or outside[2] > psd.width or outside[3] > psd.height:
-                        issue("OUTSIDE_CANVAS", "图层有一部分在画布外，导出的图在画布边缘被裁掉。", item.id, "info")
+                        issue("OUTSIDE_CANVAS", "Part of the layer is outside the canvas; the image is cut at the canvas edge.", item.id, "info")
                     parent = item.layer.parent
                     while parent is not None and parent is not item.context.document:
                         if parent.opacity != 255 or parent.has_mask() or parent.has_vector_mask() or _effectful(parent):
-                            issue("PARENT_STYLE", f"所在分组“{parent.name}”带透明度、蒙版或效果，未计入这张图。", item.id)
+                            issue("PARENT_STYLE", f"The group around it, '{parent.name}', has opacity, a mask or effects that are not in this image.", item.id)
                         parent = parent.parent
                 box = sheet.getchannel("A").getbbox()
                 image = sheet.crop(box) if box else None
@@ -543,7 +543,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
             if len(node_id) > 80:
                 node_id = "c_" + hashlib.sha256(node_id.encode()).hexdigest()
             if image is None:
-                issue("EMPTY_RENDER", "此图层没有可导出的像素。", node_id)
+                issue("EMPTY_RENDER", "This layer has no pixels to export.", node_id)
                 continue
             node = _node(first, "", {}, "image", psd, source.stem)
             node.update(id=node_id, name=node_id, sourceName=" + ".join(item.layer.name for item in items),
@@ -558,7 +558,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
                 assembled.alpha_composite(image, box[:2])
             nodes.append(node)
         if not nodes:
-            raise ExportError("选中的图层都没有可见像素。")
+            raise ExportError("None of the chosen layers has visible pixels.")
         assembled.save(staging / "reconstructed.png")
         reference = psd.topil(apply_icc=True)
         if reference is not None:
@@ -574,5 +574,5 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
         write_json(staging / "report.json", report)
         write_json(staging / ".ui-import-state.json", {"documentId": layout["documentId"], "sourcePath": str(source)})
         (staging / "report.html").write_text(report_html(layout, report, reference is not None), encoding="utf-8")
-    notify(f"完成：{len(nodes)} 张图")
+    notify(f"Done: {len(nodes)} images")
     return {"output": str(output), **report}

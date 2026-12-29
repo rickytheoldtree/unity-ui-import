@@ -21,13 +21,13 @@ def pixel(parent, name, color, size, left, top, layer_id):
 
 def make_fixture(path):
     psd = PSDImage.new("RGBA", (200, 300), color=(0, 0, 0, 0))
-    pixel(psd, "背景", (20, 30, 40, 255), (200, 300), 0, 0, 10)
+    pixel(psd, "Background", (20, 30, 40, 255), (200, 300), 0, 0, 10)
     group = Group.new(psd, "group")
-    group.name = "重复名字"
+    group.name = "Same name twice"
     group.tagged_blocks.set_data(Tag.LAYER_ID, 20)
     pixel(group, "../中文:CON.png", (220, 30, 30, 128), (50, 40), 30, 60, 30)
     pixel(group, "../中文:CON.png", (30, 220, 30, 255), (20, 10), 40, 70, 40)
-    hidden = pixel(psd, "隐藏", (0, 0, 255, 255), (10, 10), 0, 0, 50)
+    hidden = pixel(psd, "Hidden", (0, 0, 255, 255), (10, 10), 0, 0, 50)
     hidden.visible = False
     psd.save(path)
 
@@ -137,7 +137,7 @@ class ExportTests(unittest.TestCase):
         psd = PSDImage.open(self.source)
         psd[1].opacity = 128
         psd.save(self.source)
-        with self.assertRaisesRegex(ExportError, "已合并"):
+        with self.assertRaisesRegex(ExportError, "is merged"):
             export_psd(self.source, self.output, {"nodes": {"l_30": {"name": "Button"}}})
 
     def test_paths_cannot_escape_package(self):

@@ -28,7 +28,7 @@ def _items(source: Path):
     """Images to import: every sprite of a package, or every loose image."""
     kind = kind_of(source)
     if kind in ("psd", "h5"):
-        raise ExportError(f"{Path(source).name} 需要先用 export 导出，再导入导出目录。")
+        raise ExportError(f"{Path(source).name} has to be exported first; then import the export folder.")
     if kind == "package":
         package = open_package(source)
         nodes = {node["id"]: node for node in package["layout"]["nodes"]}
@@ -47,7 +47,7 @@ def _items(source: Path):
     with open_files(source) as root:
         files = [path for path in list_files(root, source) if path.suffix.lower() in IMAGES]
         if not files:
-            raise ExportError("里面没有图片。")
+            raise ExportError("There are no images inside.")
         yield [{"id": image_id(path, root), "keys": {image_id(path, root), path.name, path.stem},
                 "name": path.stem, "file": path, "border": None, "rects": {}} for path in files]
 
@@ -58,18 +58,18 @@ def _decisions(items: list[dict], decisions: dict) -> dict[str, dict]:
     result = {item["id"]: dict(common) for item in items}
     for key, value in decisions.items():
         if not isinstance(value, dict) or set(value) - OPTIONS:
-            raise ExportError(f"决定“{key}”必须是对象，可用字段：{'、'.join(sorted(OPTIONS))}。")
+            raise ExportError(f"The map entry '{key}' must be an object with these fields: {', '.join(sorted(OPTIONS))}.")
         if key == "*":
             if set(value) - {"to", "size", "scale", "trim", "like", "new", "skip"}:
-                raise ExportError("“*”只能写对所有图都成立的字段：to、size、scale、trim、like、new、skip。")
+                raise ExportError("'*' only takes fields that can apply to every image: to, size, scale, trim, like, new, skip.")
             continue
         found = [item for item in items if item["id"] == key] or [item for item in items if key in item["keys"]]
         if len(found) != 1:
-            raise ExportError(f"决定“{key}”" + ("对应多张图，请写完整 ID：" + "、".join(item["id"] for item in found) if found else "没有对应的图。"))
+            raise ExportError(f"The map entry '{key}' " + ("fits several images, use the full ID: " + ", ".join(item["id"] for item in found) if found else "fits no image."))
         result[found[0]["id"]].update(value)
     for key, value in result.items():
         if sum(bool(value.get(option)) for option in ("replace", "reuse", "skip")) > 1:
-            raise ExportError(f"“{key}”的 replace、reuse、skip 只能选一个。")
+            raise ExportError(f"'{key}' can have only one of replace, reuse and skip.")
     return result
 
 
@@ -101,9 +101,9 @@ def _prepare(item: dict, wanted: dict) -> tuple[Image.Image, bytes]:
         size = [max(1, round(side * float(wanted["scale"]))) for side in image.size]
     if size and tuple(size) != image.size:
         if not isinstance(size, list) or len(size) != 2 or any(type(side) is not int or side < 1 for side in size):
-            raise ExportError(f"{item['id']} 的 size 必须是 [宽, 高]。")
+            raise ExportError(f"{item['id']}: size must be [width, height].")
         if not same_proportions(image.size, tuple(size)):
-            raise ExportError(f"{item['id']} 是 {image.width}×{image.height}，缩放到 {size[0]}×{size[1]} 会变形；请改用 scale，或先裁切。")
+            raise ExportError(f"{item['id']} is {image.width}×{image.height} and would be distorted at {size[0]}×{size[1]}; use scale, or crop it first.")
         # Scaling premultiplied colour keeps transparent edges free of dark or bright fringes.
         image = image.convert("RGBa").resize(tuple(size), Image.Resampling.LANCZOS).convert("RGBA")
     if plain and image.size == before:
@@ -124,9 +124,9 @@ def _fit_reused(item: dict, image: Image.Image, target: dict) -> dict:
     sliced = any(border) and not (even and not 1 / MAX_ENLARGE <= scale <= MAX_ENLARGE)
     result = {"rects": {key: fit_rect(rect, own, target, sliced) for key, rect in item["rects"].items()}, "sliced": sliced}
     if not sliced and not even:
-        result["note"] = "复用的图宽高比不同且没有九宫格，会被拉伸变形。"
+        result["note"] = "The reused image has another aspect ratio and no 9-slice border, so it would be stretched."
     elif not sliced and scale > MAX_ENLARGE:
-        result["note"] = f"复用的图要放大到 {scale:.2f} 倍，可能发虚。"
+        result["note"] = f"The reused image would be enlarged {scale:.2f} times and may look blurry."
     return result
 
 
@@ -144,7 +144,7 @@ def run_import(source: str | Path, project: str | Path, to: str | None = None, d
         if only:
             unknown = [key for key in only if not any(key in item["keys"] for item in items)]
             if unknown:
-                raise ExportError(f"没有这些图：{unknown}")
+                raise ExportError(f"There are no such images: {unknown}")
             items = [item for item in items if item["keys"] & set(only)]
             wanted = {item["id"]: wanted[item["id"]] for item in items}
         index = index_images(project, sorted({*library, *(asset_path(folder) for folder in _targets(wanted, to) if (project / folder).is_dir())}), cache_file)
@@ -162,7 +162,7 @@ def run_import(source: str | Path, project: str | Path, to: str | None = None, d
                   **({"sheet": str(sheet)} if sheet and plan.pairs else {}), "images": rows}
         if apply:
             if blocked:
-                result["message"] = "还有需要决定的图，没有写入任何文件。"
+                result["message"] = "Some images still need a decision; nothing was written."
             else:
                 plan.write()
                 result["applied"] = True
@@ -199,7 +199,7 @@ class _Plan:
             path = asset_path(like) if like else settings_template(self.project, folder)
             meta = self.project / (path if path.endswith(".meta") else path + ".meta")
             if not meta.is_file():
-                raise ExportError(f"参照的图没有 .meta：{path}")
+                raise ExportError(f"The image to take settings from has no .meta: {path}")
             self.templates[key] = (path.removesuffix(".meta"), meta.read_text(encoding="utf-8"))
         return self.templates[key]
 
@@ -212,7 +212,7 @@ class _Plan:
         row["size"] = list(image.size)
         border = wanted.get("border") or (item["border"] if item["border"] and any(item["border"]) else None)
         if border is not None and (not isinstance(border, list) or len(border) != 4 or not border_fits(border, image.size)):
-            row["problems"].append("BORDER：九宫格必须是 [左, 上, 右, 下]，且不能超过图的尺寸。")
+            row["problems"].append("BORDER: the 9-slice border must be [left, top, right, bottom] and fit into the image.")
             border = None
         if item["rects"]:
             row["rects"] = item["rects"]
@@ -228,27 +228,27 @@ class _Plan:
 
     def _limit(self, row: dict, image: Image.Image, limit: int):
         if limit and max(image.size) > limit:
-            row["notes"].append(f"TEXTURE_LIMIT：导入设置的最大尺寸是 {limit}，Unity 会把这张图缩小。")
+            row["notes"].append(f"TEXTURE_LIMIT: the import settings allow {limit} at most, so Unity will shrink this image.")
 
     def _replace(self, row, item, wanted, image, data, digest, border):
         path = asset_path(wanted["replace"])
         old = self.index.get(path)
         row.update(action="replace", path=path)
         if old is None:
-            row["problems"].append("REPLACE_INVALID：要替换的文件不存在，或不是已导入的 PNG。")
+            row["problems"].append("REPLACE_INVALID: the file to replace does not exist or is not an imported PNG.")
             return
         if path in self.replaced:
-            row["problems"].append(f"REPLACE_INVALID：{self.replaced[path]['id']} 也要替换这个文件。")
+            row["problems"].append(f"REPLACE_INVALID: {self.replaced[path]['id']} also replaces this file.")
             return
         self.replaced[path] = row
         row["guid"] = old["guid"]
-        self.pairs.append((f"{row['id']}  替换  {path}", image, path))
+        self.pairs.append((f"{row['id']}  replace  {path}", image, path))
         if old["size"] != row["size"]:
             if old["multiple"]:
-                row["problems"].append("REPLACE_INVALID：原文件切成了多张 Sprite，新图尺寸不同，切片会错位。")
-            row["notes"].append(f"SIZE_CHANGED：原图 {old['size'][0]}×{old['size'][1]}；引用它的节点不会自动改尺寸，要在预制体里核对。")
+                row["problems"].append("REPLACE_INVALID: the file is cut into several sprites and the new image has another size, so they would no longer line up.")
+            row["notes"].append(f"SIZE_CHANGED: it was {old['size'][0]}×{old['size'][1]}; nodes that use it keep their size, so check them in the prefabs.")
         if not border_fits(border or old["border"], row["size"]):
-            row["problems"].append("BORDER：原来的九宫格放不进新图，请用 border 写新的。")
+            row["problems"].append("BORDER: the old 9-slice border does not fit into the new image; set a new one with border.")
         self._limit(row, image, old["maxSize"])
         if old["contentSha256"] == digest and border in (None, old["border"]):
             row["action"] = "keep"
@@ -262,61 +262,61 @@ class _Plan:
         target = self.stable.get(path)
         row.update(action="reuse", path=path)
         if target is None or not target["sprite"] or not target.get("body"):
-            row["problems"].append("REUSE_INVALID：要复用的图不存在、不是单张 Sprite、没有可见内容，或这次正要被替换。")
+            row["problems"].append("REUSE_INVALID: the image to reuse does not exist, is not a single sprite, has nothing visible, or is being replaced in this run.")
             return
         row["guid"] = target["guid"]
-        self.pairs.append((f"{row['id']}  复用  {path}", image, path))
+        self.pairs.append((f"{row['id']}  reuse  {path}", image, path))
         if item["rects"] and signature(image):
             fitted = _fit_reused(item, image, target)
             row["rects"], row["sliced"] = fitted["rects"], fitted["sliced"]
             if "note" in fitted:
-                row["notes"].append("REUSE_FIT：" + fitted["note"])
+                row["notes"].append("REUSE_FIT: " + fitted["note"])
 
     def _create(self, row, item, wanted, image, data, digest, border):
         row["action"] = "create"
         folder = wanted.get("to") or self.to
         if not folder:
-            row["problems"].append("FOLDER：没有指定放到哪个目录，请用 --to 或 to。")
+            row["problems"].append("FOLDER: no target folder; set --to or to.")
             return
         folder = asset_path(folder)
         name = file_name(wanted.get("name") or item["name"])
         if not name or (not wanted.get("name") and meaningless_name(item["name"])):
-            row["problems"].append("NAME：名字没有含义（如“图层 32”），看图后用 name 起名。")
+            row["problems"].append("NAME: the name means nothing (such as 'Layer 32'); look at the image and set name.")
             name = ""
         path = f"{folder}/{name}.png"
         first = self.batch.get(digest)
         if first and not wanted.get("new"):
             row.update(action="reuse", path=first["path"], guid=first.get("guid", ""), problems=[])
-            row["notes"].append(f"SAME_IN_BATCH：和这次的 {first['id']} 是同一张图，只导入一份。")
+            row["notes"].append(f"SAME_IN_BATCH: the same image as {first['id']} in this run; only one is imported.")
             return
         same = [other for other in self.by_content.get(digest, []) if self.index[other]["sprite"]]
         here = next((other for other in sorted(same) if str(PurePosixPath(other).parent) == folder), None)
         if here and not wanted.get("new"):
             row.update(action="reuse", path=here, guid=self.index[here]["guid"], problems=[])
-            row["notes"].append("ALREADY_THERE：目标目录里已有像素相同的图。")
+            row["notes"].append("ALREADY_THERE: the target folder already has an image with the same pixels.")
             return
         matches = [{"path": other, "identical": True, "similarity": 1.0, "scale": 1.0} for other in sorted(same)[:3]] \
             or find_matches(image, self.stable, self.project)
         for match in matches:
-            text = f"{match['path']}（相似度 {match['similarity']:.1%}，新图是它的 {match['scale']:g} 倍大小）"
-            self.pairs.append((f"{row['id']}  {'同款' if match['identical'] else '近似'} {match['similarity']:.1%}  {match['path']}", image, match["path"]))
+            text = f"{match['path']} (similarity {match['similarity']:.1%}, the new image is {match['scale']:g} times its size)"
+            self.pairs.append((f"{row['id']}  {'same' if match['identical'] else 'similar'} {match['similarity']:.1%}  {match['path']}", image, match["path"]))
             if match["identical"] and not wanted.get("new"):
-                row["problems"].append(f"DUPLICATE：项目里已有同款 {text}。看对比图后写 reuse、replace，或 new: true 仍然新建。")
+                row["problems"].append(f"DUPLICATE: the project already has {text}. Look at the comparison, then set reuse, replace, or new: true to create it anyway.")
             else:
-                row["notes"].append(f"{'DUPLICATE' if match['identical'] else 'SIMILAR'}：{text}")
+                row["notes"].append(f"{'DUPLICATE' if match['identical'] else 'SIMILAR'}: {text}")
         if not name:
             return
         row["path"] = path
         other = next((entry["id"] for entry in self.batch.values() if entry["path"].lower() == path.lower()), None)
         if other:
-            row["problems"].append(f"NAME_TAKEN：和这次的 {other} 重名，换个 name。")
+            row["problems"].append(f"NAME_TAKEN: same name as {other} in this run; choose another name.")
             return
         if path.lower() in self.taken or (self.project / path).exists():
-            row["problems"].append(f"NAME_TAKEN：{path} 已经存在。新图是它的新版本就写 replace，否则换个 name。")
+            row["problems"].append(f"NAME_TAKEN: {path} already exists. Set replace if this is a new version of it, otherwise choose another name.")
             return
         elsewhere = [other for other in self.index if PurePosixPath(other).name.lower() == f"{name}.png".lower()][:3]
         if elsewhere:
-            row["notes"].append("SAME_NAME：别处有同名文件 " + "、".join(elsewhere) + "；如果这是它的新版本，应写 replace。")
+            row["notes"].append("SAME_NAME: a file with this name exists elsewhere: " + ", ".join(elsewhere) + ". If this is a new version of it, set replace.")
         source, template = self.template(folder, wanted.get("like"))
         guid, meta = sprite_meta(template, border)
         row.update(guid=guid, settingsFrom=source)
@@ -340,7 +340,7 @@ class _Plan:
             if users:
                 row["usedBy"] = users
             if len(users) > 1:
-                row.setdefault("notes", []).append(f"SHARED：{len(users)} 个资源在用这张图，替换后都会变。")
+                row.setdefault("notes", []).append(f"SHARED: {len(users)} assets use this image and will all change.")
 
     def write(self):
         """All files or none: anything already changed is put back if a later write fails."""
@@ -365,7 +365,7 @@ class _Plan:
             for folder in reversed(made):
                 with contextlib.suppress(OSError):
                     folder.rmdir()
-            raise ExportError(f"写入失败，已恢复原状：{exc}") from exc
+            raise ExportError(f"Writing failed and everything was restored: {exc}") from exc
 
 
 def _compare_sheet(plan: _Plan, output: Path):

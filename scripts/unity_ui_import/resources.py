@@ -11,7 +11,7 @@ from PIL import Image
 def pixel_digest(image: Image.Image) -> tuple[str, Image.Image]:
     """Content identity shared by export packages and Unity project indexes."""
     rgba = image.convert("RGBA")
-    # 完全透明像素的 RGB 不参与身份；半透明像素仍逐通道精确比较。
+    # The RGB of fully transparent pixels does not count; all other pixels are compared exactly.
     values = Image.new("RGBA", rgba.size)
     values.paste(rgba, mask=rgba.getchannel("A").point(lambda alpha: 255 if alpha else 0))
     return hashlib.sha256(struct.pack(">II", image.width, image.height) + values.tobytes()).hexdigest(), values

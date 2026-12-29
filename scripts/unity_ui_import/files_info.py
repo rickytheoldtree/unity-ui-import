@@ -22,15 +22,15 @@ def describe_files(source: str | Path) -> str:
                     box = alpha.getbbox()
                     notes = [image.format]
                     if getattr(image, "n_frames", 1) > 1:
-                        notes.append(f"{image.n_frames} 帧，只会取第一帧")
+                        notes.append(f"{image.n_frames} frames, only the first is used")
                     if alpha.getextrema()[0] == 255:
-                        notes.append("不透明")
+                        notes.append("opaque")
                     elif box is None:
-                        notes.append("全透明")
+                        notes.append("fully transparent")
                     elif box != (0, 0, *image.size):
-                        notes.append(f"有透明边，内容 {box[2] - box[0]}×{box[3] - box[1]}")
-                    lines.append(f"{name}  {image.width}×{image.height}  [{'；'.join(notes)}]")
+                        notes.append(f"transparent edges, content {box[2] - box[0]}×{box[3] - box[1]}")
+                    lines.append(f"{name}  {image.width}×{image.height}  [{'; '.join(notes)}]")
             except (OSError, ValueError) as exc:
-                others.append(f"{name}（无法读取：{exc}）")
-    head = f"{Path(source).name}：{len(lines)} 张图片。"
-    return "\n".join([head, *lines, *(["其他文件：" + "、".join(others)] if others else [])])
+                others.append(f"{name} (unreadable: {exc})")
+    head = f"{Path(source).name}: {len(lines)} images."
+    return "\n".join([head, *lines, *(["Other files: " + ", ".join(others)] if others else [])])

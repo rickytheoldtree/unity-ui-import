@@ -31,15 +31,15 @@ def prepare_job(output: str | Path, *, automatic: bool = False, all_nodes: bool 
     layout = read_json(output / "layout.json")
     state = read_json(output / ".ui-import-state.json")
     if state["documentId"] != layout["documentId"]:
-        raise ExportError("布局与源文件身份不一致。")
+        raise ExportError("The layout belongs to a different source file.")
     source = Path(state["sourcePath"])
     if file_sha256(source) != layout["sourceSha256"]:
-        raise ExportError("PSD 在上次导出后已改变，请先重新导出布局。")
+        raise ExportError("The PSD changed after the last export; export it again first.")
     image_nodes = native_nodes(layout, all_nodes)
     if not image_nodes:
-        raise ExportError("没有需要 Photoshop 渲染的图：它们已经与 Photoshop 一致，或不是来自单个 PSD 图层。仍要全部重画请加 --all-nodes。")
+        raise ExportError("No image needs Photoshop: they already match it, or do not come from a single PSD layer. Add --all-nodes to render all of them anyway.")
     if any(n["id"].startswith("f_") or "__f_" in n["id"] for n in image_nodes):
-        raise ExportError("Photoshop 原生入口需要所有导出图层具有唯一 PSD ID。")
+        raise ExportError("Photoshop rendering needs a unique PSD ID on every exported layer.")
     native = output / "native-render"
     native.mkdir(exist_ok=True)
     documents = {(): (None, source)}
@@ -57,7 +57,7 @@ def prepare_job(output: str | Path, *, automatic: bool = False, all_nodes: bool 
                 documents[key[:-1]] = (parent, parent_path)
             layer = next((layer for layer in parent.descendants() if int(layer.layer_id) == key[-1]), None)
             if layer is None or layer.kind != "smartobject" or layer.smart_object.kind != "data":
-                raise ExportError("原生任务引用的内嵌智能对象不存在。")
+                raise ExportError("The embedded smart object used by the Photoshop job does not exist.")
             data = layer.smart_object.data
             digest = hashlib.sha256(data).hexdigest()
             inputs = native / "inputs"
@@ -98,16 +98,16 @@ def finalize_job(output: str | Path) -> dict:
     if (native / "job.json").is_file():
         job = read_json(native / "job.json")
         if result.get("jobId") != job.get("jobId"):
-            raise ExportError("原生结果属于上一次任务，本次 Photoshop 导出尚未完成。")
+            raise ExportError("The Photoshop result belongs to an earlier job; this one has not finished.")
         expected = set(job.get("nodeIds", image_ids))
         if not expected <= image_ids:
-            raise ExportError("原生任务引用的节点已不在当前布局中，请重新生成任务。")
+            raise ExportError("The Photoshop job refers to nodes that are no longer in the layout; create the job again.")
     if (result.get("documentId") != layout["documentId"] or result.get("sourceSha256") != layout["sourceSha256"]
             or file_sha256(Path(state["sourcePath"])) != layout["sourceSha256"]):
-        raise ExportError("原生结果与当前源文件不匹配，请重新导出。")
+        raise ExportError("The Photoshop result does not match the current source file; export again.")
     entries = {entry["id"]: entry for entry in result["nodes"]}
     if set(entries) != expected or len(result["nodes"]) != len(expected):
-        raise ExportError("Photoshop 导出的节点不完整。")
+        raise ExportError("Photoshop did not export every node.")
     with tempfile.TemporaryDirectory(prefix=".ui-import-native-", dir=output.parent) as temp:
         staging = Path(temp)
         (staging / "sprites").mkdir()
@@ -129,16 +129,16 @@ def finalize_job(output: str | Path) -> dict:
             rect = entry["rect"]
             canvas = node.get("sourceCanvas", [layout["width"], layout["height"]])
             if any(not isinstance(rect.get(k), int) for k in ("x", "y", "width", "height")) or rect["x"] < 0 or rect["y"] < 0 or rect["width"] <= 0 or rect["height"] <= 0 or rect["x"] + rect["width"] > canvas[0] or rect["y"] + rect["height"] > canvas[1]:
-                raise ExportError("原生结果矩形无效。")
+                raise ExportError("Invalid rectangle in the Photoshop result.")
             with Image.open(safe_file(native, "img_" + node["id"] + ".png")) as image:
                 image = image.convert("RGBA")
                 if image.size != (rect["width"], rect["height"]):
-                    raise ExportError("原生切图尺寸与结果不一致。")
+                    raise ExportError("The size of a slice from Photoshop does not match its result.")
                 context = SourceContext(None, tuple(node.get("sourceTransform", [1, 1, 0, 0])),
                                         clip=tuple(node.get("sourceClip", [0, 0, layout["width"], layout["height"]])))
                 image, box = map_render(image, context, (rect["x"], rect["y"], rect["x"] + rect["width"], rect["y"] + rect["height"]))
                 if image is None:
-                    raise ExportError("原生结果映射后没有可见像素。")
+                    raise ExportError("The Photoshop result has no visible pixels after mapping.")
                 asset = resources.add(image, node["id"])
                 node["assetId"], node["asset"] = asset["id"], asset["file"]
                 assembled.alpha_composite(image, box[:2])
@@ -160,7 +160,7 @@ def finalize_job(output: str | Path) -> dict:
                 comparison = {"differentPixelFraction": fraction, "maxChannelDelta": float(delta.max()), "tolerance": 3 / 255, "reviewThreshold": 0.002}
                 Image.fromarray(np.minimum(255, delta[..., :3] * 255 * 4).astype(np.uint8)).save(staging / "difference.png")
                 if fraction > 0.002:
-                    issues.append({"code": "VISUAL_DIFFERENCE", "severity": "warning", "nodeId": "", "message": f"Photoshop 重组图仍有 {fraction:.2%} 像素超过容差；请检查分组和依赖。"})
+                    issues.append({"code": "VISUAL_DIFFERENCE", "severity": "warning", "nodeId": "", "message": f"{fraction:.2%} of the pixels still exceed the tolerance after rendering with Photoshop; check groups and blending."})
         layout["issues"] = issues
         layout["renderBackend"] = "photoshop" if expected == image_ids else "hybrid"
         layout["assets"] = resources.records()

@@ -1,77 +1,71 @@
 # unity-ui-import
 
-把美术给的 PSD、H5 或切图导入 Unity 的 AI skill。AI 负责判断和搭界面，仓库里的 Python 工具负责读文件、取图、查重、写进项目、和设计稿对比画面。
+English | [中文](README.zh-CN.md)
 
-全部在本机运行，不上传文件，也不需要在 Unity 项目里安装任何包。
+An AI skill that brings art into Unity: PSD files, H5 motion demos and slices. The AI makes the decisions and builds the pages; the Python tool in this repository reads the files, extracts images, finds duplicates, writes into the project and compares the result with the design.
 
-## 安装
+Everything runs on your machine. No file is uploaded, and the Unity project needs no package.
 
-需要 Windows 和 Python 3.11 以上。
+## Install
 
-```powershell
-.\install.ps1
-```
+Put this repository into the skills folder of your AI tool, in a folder named `unity-ui-import`. The easiest way is to let the AI do it:
 
-它会准备好 `.venv`，并把这个文件夹链接到 Claude Code 和 Codex 的 skills 目录（装了哪个就链接哪个）。因为是链接，改完代码或文档立即生效。移动过仓库后要重新运行一次。
+> Install this skill: https://github.com/rickytheoldtree/unity-ui-import
 
-## 使用
+It needs Python 3.12 or later. The AI prepares the Python environment on first use, as described in `SKILL.md`. Update with `git pull`.
 
-在 Unity 项目目录打开 Claude Code 或 Codex，把 PSD、H5、图片、文件夹或 zip 的路径发给它，说明要做什么，例如：
+So far it has only been tested on Windows. Rendering with Photoshop works on Windows only.
 
-> 按 D:\art\签到.psd 做一个签到界面
+## Use
 
-> 用 D:\art\新图标.zip 替换商店里的图标
+Open your AI tool in the Unity project folder, give it the path of a PSD, H5, image, folder or zip, and say what you want:
 
-> 照着 D:\art\开宝箱.html 还原开箱动效
+> Build a check-in page from D:\art\checkin.psd
 
-AI 会先看清文件，再取图、查重、放进项目、搭界面、对比画面；拿不准的事会停下来问。
+> Replace the shop icons with D:\art\new_icons.zip
 
-## 支持什么
+> Recreate the chest animation from D:\art\chest.html
+
+The AI looks at the file first, then extracts images, checks for duplicates, puts them into the project, builds the page and compares the pictures. When something is unclear it stops and asks.
+
+## What it can do
 
 **PSD**
 
-- 默认导出美术保存时的画面。隐藏内容会列出来，可以单独取图，也可以切换显隐后导出另一个状态。
-- 智能对象和带效果的分组默认合成一张图，也可以拆开、合并或按原始尺寸取图。
-- 阴影、描边、渐变等效果默认是近似渲染。本机有 Photoshop 时可以交给它画，结果与 PS 一致，已在 Photoshop CC 2018（64 位）上验证。
-- 改版稿可以和旧版比较，只处理变了的图层；颜色、字号、描边、投影这类微调直接给出改动前后的数值。
-- 要求 RGB、8 bit，画布不超过 3200 万像素，文件不超过 4 GB。请美术保存时开启“最大兼容性”，否则没有参考图可比。
+- Exports the picture as the artist saved it. Hidden content is listed and can be taken on its own, or you can switch layers and export another state.
+- Smart objects and groups with effects become one image by default; they can also be split, merged or taken at their original size.
+- Shadows, strokes, gradients and other effects are drawn approximately by default. With Photoshop installed it can draw them instead, with the same result as in Photoshop (tested with Photoshop CC 2018, 64 bit).
+- Compares a revised design with the old version, so only the changed layers need work. Small changes to colours, text sizes, strokes or shadows are given as old and new values.
+- Needs RGB, 8 bit, at most 32 million pixels and 4 GB. Save with "Maximize Compatibility" on, otherwise there is no reference picture to compare with.
 
 **H5**
 
-- 用本机的 Chrome 或 Edge 逐帧录制（装在别处时设环境变量 `UI_IMPORT_BROWSER`），取出图片、每帧的位置缩放旋转透明度，以及参考帧。
-- 代码画的光效、WebGL、网格变形取不出动作，报告会列出来，需要在 Unity 里重写，或导出成序列帧。
-- 只输出数据，不生成 Unity 动画。
+- Records the page frame by frame in the installed Chrome or Edge (set `UI_IMPORT_BROWSER` if it is in an unusual place) and extracts images, position, scale, rotation and opacity per frame, and reference frames.
+- Motion of glows drawn by code, WebGL and mesh deformation can't be extracted. The report lists it, to be rebuilt in Unity or exported as an image sequence.
+- It outputs data only and does not create Unity animations.
 
-**放进 Unity 项目**
+**Into the Unity project**
 
-- 直接写 PNG 和 `.meta`，不用打开 Unity。先报告要做什么，确认后才写入；中途失败会恢复原状。
-- 写入前在整个 `Assets` 里查重，尺寸和透明边不同的同款也能认出来。
-- 替换旧图保留 GUID、引用、导入设置和九宫格，并列出哪些资源在用它。
+- Writes PNG and `.meta` files directly, without opening Unity. It reports what it is going to do first and writes only after confirmation; if a write fails, everything is restored.
+- Looks for duplicates in all of `Assets` before writing, and recognizes the same image at another size or with other transparent edges.
+- Replacing an image keeps its GUID, references, import settings and 9-slice border, and lists the assets that use it.
 
-## 目录
+## Folders
 
-| 路径 | 内容 |
+| Path | Content |
 | --- | --- |
-| `SKILL.md` | AI 的工作流程 |
-| `reference/` | 按需查阅的细节：PSD、H5、导入决定、Unity 搭界面、导出文件格式 |
-| `assets/UiProbe.cs` | 临时编辑器脚本：读预制体结构、渲染预制体、按设计坐标摆放节点。用时拷进项目，用完删除 |
-| `scripts/` | Python 工具，入口是 `scripts/ui.py` |
-| `tests/` | 测试 |
-| `docs/usability/` | 早期版本（当时叫 Auto UI）的试用记录 |
+| `SKILL.md` | The workflow for the AI |
+| `reference/` | Details the AI looks up when needed: PSD, H5, import decisions, building pages in Unity, export file format |
+| `assets/UiProbe.cs` | A temporary editor script that reads prefab structure, renders prefabs and places nodes by design coordinates. Copied into the project when needed and deleted afterwards |
+| `scripts/` | The Python tool; the entry point is `scripts/ui.py` |
+| `tests/` | Tests |
 
-## 开发
+## Development
 
 ```powershell
-.venv\Scripts\python.exe scripts\ui.py --help
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。会打开 Photoshop 的测试默认跳过，改了 `photoshop_export.jsx` 时先设 `$env:UI_IMPORT_TEST_PHOTOSHOP = 1` 再跑。
-
-## 从 Auto UI 升级
-
-这个项目原来叫 Auto UI，有桌面程序和 Unity 包，现在只剩 skill：
-
-- `AutoUI.exe`、桌面窗口和 Unity 包 `com.rickit.autoui` 都不再需要。Unity 项目里的这条依赖可以删除，已生成的预制体不受影响。
-- 项目档案（`autoui.profile.json`）、页面配置（`ui.recipe.json`）、页面登记表和自动生成预制体已去掉，界面由 AI 按位置数据和项目写法来搭。
-- 旧版导出的文件夹仍能读取和导入，但不能再导出到同一个文件夹，请换一个目录。
+The H5 tests need Chrome or Edge and are skipped without them. The test that opens Photoshop is skipped by default; after changing `photoshop_export.jsx`, set `$env:UI_IMPORT_TEST_PHOTOSHOP = 1` and run it.

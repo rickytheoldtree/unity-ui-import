@@ -51,29 +51,29 @@ def describe_h5(source: str | Path) -> str:
     text = source.read_text(encoding="utf-8", errors="replace")
     code = EMBEDDED.sub("data:", text)
     title = re.search(r"<title>(.*?)</title>", code, re.DOTALL)
-    lines = [f"{source.name}：{title[1].strip() if title else '没有标题'}，代码 {len(code) // 1024} KB。"]
+    lines = [f"{source.name}: {title[1].strip() if title else 'no title'}, {len(code) // 1024} KB of code."]
     for number, entry in enumerate(_embedded(text).values(), 1):
         try:
             with Image.open(io.BytesIO(entry["data"])) as image:
                 size = f"{image.width}×{image.height}"
         except OSError:
-            size = "无法读取"
-        lines.append(f"内嵌图 {number}：{entry['name'] or '（无名）'}  {size}  {entry['type']}")
-    features = [label for pattern, label in (("drawImage", "画布贴图"), (r"webgl|three|pixi", "WebGL"), ("@keyframes", "CSS 关键帧动画"),
-                                             (r"\.animate\(", "Web 动画"), ("<iframe", "内嵌页面"), (r"addEventListener|onclick", "有交互"),
+            size = "unreadable"
+        lines.append(f"embedded image {number}: {entry['name'] or '(unnamed)'}  {size}  {entry['type']}")
+    features = [label for pattern, label in (("drawImage", "images drawn on canvas"), (r"webgl|three|pixi", "WebGL"), ("@keyframes", "CSS keyframes"),
+                                             (r"\.animate\(", "Web Animations"), ("<iframe", "embedded page"), (r"addEventListener|onclick", "interaction"),
                                              ("lottie|bodymovin", "Lottie")) if re.search(pattern, code, re.IGNORECASE)]
-    lines.append("用到：" + ("、".join(features) or "没有识别出动画"))
+    lines.append("Uses: " + (", ".join(features) or "no animation recognized"))
     buttons = []
     for attributes, content in re.findall(r"<button\b([^>]*)>(.*?)</button>", code, re.DOTALL):
         own, label = re.search(r"""\bid=["']?([\w-]+)""", attributes), " ".join(re.sub(r"<[^>]*>", " ", content).split())
         if own or label:
             buttons.append(" ".join(filter(None, (own and "#" + own[1], label))))
     if buttons:
-        lines.append("按钮：" + "、".join(buttons[:20]))
+        lines.append("Buttons: " + ", ".join(buttons[:20]))
     links = sorted(set(re.findall(r"""(?:src|href)=["'](https?://[^"']+)""", code)))
     if links:
-        lines.append("外部文件：" + "、".join(links[:10]))
-    lines.append("用 export 录制并取出图片、动作和参考帧；点击后才播放的动画加 --click，如 --click \"#start@500\"（选择器、按钮文字或坐标，@ 后是毫秒）。")
+        lines.append("External files: " + ", ".join(links[:10]))
+    lines.append("Use export to record it and get images, motion and reference frames. For motion that only plays after a click add --click, such as --click \"#start@500\" (a selector, button text or coordinates; the number after @ is milliseconds).")
     return "\n".join(lines)
 
 
@@ -111,7 +111,7 @@ class Recording:
         # Several checks in a row, because frames and pictures can still be added after the page itself has loaded.
         while quiet < 6:
             if time.monotonic() > deadline:
-                raise ExportError("H5 加载超过 45 秒；它可能在等待访问不到的外部文件。")
+                raise ExportError("The page took longer than 45 seconds to load; it may be waiting for an external file it cannot reach.")
             time.sleep(0.08)
             known = set(self.page.contexts)
             try:
@@ -141,7 +141,7 @@ class Recording:
             if point is True:
                 return
             if not point:
-                raise ExportError(f"页面里没有可以点击的 {target}。")
+                raise ExportError(f"There is no {target} to click on the page.")
         for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
             moved = kind == "mouseMoved"
             self.page.call("Input.dispatchMouseEvent", type=kind, x=point[0], y=point[1], button="none" if moved else "left", clickCount=0 if moved else 1)
@@ -176,7 +176,7 @@ def _clicks(values: list[str]) -> list[tuple[float, str]]:
     for value in values:
         target, _, at = value.rpartition("@")
         if not target or not re.fullmatch(r"\d+(\.\d+)?", at):
-            raise ExportError("--click 的格式是 目标@毫秒，如 \"#open@500\"、\"开始@500\" 或 \"540,1200@500\"。")
+            raise ExportError("--click has the form TARGET@MS, such as \"#open@500\", \"Start@500\" or \"540,1200@500\".")
         result.append((float(at), target))
     return sorted(result)
 
@@ -186,9 +186,9 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
     notify = progress or (lambda message: None)
     source, output = Path(source).resolve(), Path(output).resolve()
     if not 0 < seconds <= 60:
-        raise ExportError("--seconds 需要在 0 到 60 之间。")
+        raise ExportError("--seconds must be between 0 and 60.")
     if sequence is not None and not 1 <= sequence <= FPS:
-        raise ExportError(f"--sequence 需要在 1 到 {FPS} 之间。")
+        raise ExportError(f"--sequence must be between 1 and {FPS}.")
     state = output_state(output, source)
     pending = _clicks(clicks or [])
     count = round(seconds * FPS) + 1
@@ -198,7 +198,7 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
     with staging_folder(output) as staging, _serve(source.parent) as base, open_page(script, size) as page:
         (staging / "frames").mkdir()
         recording = Recording(page)
-        notify("打开 H5…")
+        notify("Opening the page…")
         recording.load(f"{base}/{urllib.parse.quote(source.name)}")
         frames, unexplained = [], {}
         for number in range(count):
@@ -208,7 +208,7 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
             data = recording.step(now, True)
             frames.append(data)
             if number in shots:
-                notify(f"录制 {now / 1000:.1f} / {seconds:g} 秒")
+                notify(f"Recording {now / 1000:.1f} / {seconds:g} s")
                 (staging / "frames" / f"t{round(now):05d}.png").write_bytes(page.screenshot())
                 for context, entry in data.items():
                     for target in {draw[0] for draw in entry["draws"]}:
@@ -218,7 +218,7 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
             if sequence and number % round(FPS / sequence) == 0:
                 recording.save_canvases(staging / "sequence", number // round(FPS / sequence))
         summaries = {context: json.loads(recording.ask(context, "summary()")) for context in frames[-1]}
-        notify("取出图片和动作…")
+        notify("Extracting images and motion…")
         builder = Builder(recording.ask, summaries, frames, recording.origins(), embedded, staging, size)
         report = builder.build(unexplained)
         report["errors"] = page.errors[:10]
@@ -233,5 +233,5 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
         write_motion(staging / "motion.json", builder.motion)
         write_json(staging / ".ui-import-state.json", {"documentId": layout["documentId"], "sourcePath": str(source)})
         shown = sorted(path.name for path in (staging / "frames").iterdir())
-    notify(f"完成：{len(builder.nodes)} 张图，{len(builder.motion['tracks'])} 条动作轨迹")
+    notify(f"Done: {len(builder.nodes)} images, {len(builder.motion['tracks'])} motion tracks")
     return {"output": str(output), "frames": shown, **report}
