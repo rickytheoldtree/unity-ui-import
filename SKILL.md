@@ -34,7 +34,7 @@ python -m venv "<skill folder>/.venv"
 "<skill folder>/.venv/Scripts/python.exe" -m pip install -r "<skill folder>/requirements.txt"
 ```
 
-Shadows, strokes, gradients and other PSD effects are drawn by the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor; Photoshop is not needed. An installed PhotoCraft is found by itself. If it is missing, `inspect` and `diff` work as usual, and `export` draws the effects approximately and says so under `approximated`. Then ask the user once whether you may download it: `ui get-photocraft` puts only that program (about 90 MB from GitHub, no installation, no admin rights) into the skill folder. If they decline, go on with the approximate images and say so in your report.
+Shadows, strokes, gradients and other PSD effects are drawn by the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor; Photoshop is not needed. The skill uses its own copy in a fixed version, not an installed PhotoCraft. Until it is downloaded, `inspect` and `diff` work as usual, and `export` draws the effects approximately and says so under `approximated`. Then ask the user once whether you may download it: `ui get-photocraft` puts only that program (about 90 MB from GitHub, no installation, no admin rights) into the skill folder. If they decline, go on with the approximate images and say so in your report.
 
 `ui <command> --help` lists every option. Results are JSON (`inspect` prints text for most sources), progress goes to stderr, and the exit code is 1 on an error or when problems are left to settle. Keep intermediate files in a temporary folder, never in the Unity project or the skill folder.
 

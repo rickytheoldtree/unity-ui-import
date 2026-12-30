@@ -122,7 +122,9 @@ class _Files(http.server.BaseHTTPRequestHandler):
     files, sent = {}, 0
 
     def do_GET(self):
-        data = self.files[self.path.rpartition("/")[2]]
+        data = self.files.get(self.path.rpartition("/")[2])
+        if data is None:
+            return self.send_error(404)
         first, last = map(int, re.fullmatch(r"bytes=(\d+)-(\d+)", self.headers["Range"]).groups())
         part = data[first:last + 1]
         type(self).sent += len(part)
@@ -140,38 +142,50 @@ class SetupTests(Case):
     def setUp(self):
         super().setUp()
         self.program = os.urandom(300_000)
-        archive = io.BytesIO()
+        archive, other = io.BytesIO(), io.BytesIO()
         with zipfile.ZipFile(archive, "w") as package:
             package.writestr("folder/photocraft-app", os.urandom(20_000_000))
             package.writestr("folder/" + photocraft_setup.PROGRAM, self.program)
-        _Files.files, _Files.sent = {"release.zip": archive.getvalue()}, 0
+        with zipfile.ZipFile(other, "w") as package:
+            package.writestr(photocraft_setup.PROGRAM, os.urandom(1000))
+        _Files.files, _Files.sent = {"release.zip": archive.getvalue(), "other.zip": other.getvalue(), "broken.zip": b"no archive" * 10}, 0
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Files)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         self.target = self.root / ".photocraft" / "1" / photocraft_setup.PROGRAM
-        for name, value in (("RELEASE", f"http://127.0.0.1:{server.server_port}/"), ("DOWNLOADED", self.target)):
-            patcher = patch.object(photocraft_setup, name, value)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.address = f"http://127.0.0.1:{server.server_port}/"
+        patcher = patch.object(photocraft_setup, "DOWNLOADED", self.target)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def download(self, checksum):
+    def download(self, *archives):
         system = photocraft_setup.platform.system(), photocraft_setup.platform.machine()
-        with patch.dict(photocraft_setup.BUILDS, {system: ("release.zip", checksum)}):
+        build = [self.address + name for name in archives], hashlib.sha256(self.program).hexdigest()
+        with patch.dict(photocraft_setup.BUILDS, {system: build}):
             return photocraft_setup.download_photocraft()
 
     def test_only_the_program_is_downloaded_and_then_found(self):
-        self.assertTrue(self.download(hashlib.sha256(self.program).hexdigest())["downloaded"])
+        with patch.dict(os.environ):
+            os.environ.pop("UI_IMPORT_PHOTOCRAFT", None)
+            self.assertIsNone(photocraft_setup.find_photocraft())
+        self.assertTrue(self.download("release.zip")["downloaded"])
         self.assertEqual(self.target.read_bytes(), self.program)
         self.assertLess(_Files.sent, 10_000_000)
         with patch.dict(os.environ):
             os.environ.pop("UI_IMPORT_PHOTOCRAFT", None)
             self.assertEqual(photocraft_setup.find_photocraft(), str(self.target))
-        self.assertFalse(self.download("")["downloaded"])
+        self.assertFalse(self.download()["downloaded"])
+
+    def test_the_copy_is_used_when_the_release_is_gone_or_changed(self):
+        for first in ("gone.zip", "broken.zip", "other.zip"):
+            self.assertTrue(self.download(first, "release.zip")["downloaded"])
+            self.assertEqual(self.target.read_bytes(), self.program)
+            self.target.unlink()
 
     def test_a_changed_program_is_never_put_in_place(self):
-        with self.assertRaisesRegex(ExportError, "checksum"):
-            self.download("0" * 64)
+        with self.assertRaisesRegex(ExportError, "404.*checksum"):
+            self.download("gone.zip", "other.zip")
         self.assertEqual(list(self.target.parent.iterdir()), [])
 
     def test_a_wrong_setting_is_an_error(self):

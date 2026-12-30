@@ -14,7 +14,7 @@ Put this repository into the skills folder of your AI tool, in a folder named `u
 
 It needs Python 3.12 or later. The AI prepares the Python environment on first use, as described in `SKILL.md`. Update with `git pull`.
 
-Photoshop is not needed. To draw layer effects the skill uses the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor. If it is not installed, the AI asks before it downloads just that program (about 90 MB) into the skill folder.
+Photoshop is not needed. To draw layer effects the skill uses the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor. The first time it is needed, the AI asks before it downloads just that program (about 90 MB) into the skill folder. The version is fixed, so updates of PhotoCraft change nothing here.
 
 So far it has only been tested on Windows.
 
@@ -72,4 +72,4 @@ $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s te
 
 The H5 tests need Chrome or Edge and are skipped without them. So are the tests that draw with PhotoCraft; `scripts/ui.py get-photocraft` downloads it.
 
-PhotoCraft is looked for in this order: the environment variable `UI_IMPORT_PHOTOCRAFT` (path of `photocraft-cli`), the downloaded program in `.photocraft/`, an installed PhotoCraft, `PATH`. The version to download and its checksums are in `scripts/unity_ui_import/photocraft_setup.py`. On Linux there is nothing to download separately, so install PhotoCraft there.
+Only the downloaded program in `.photocraft/` is used, never an installed PhotoCraft; to try another version, set the environment variable `UI_IMPORT_PHOTOCRAFT` to the path of its `photocraft-cli`. The version and its checksums are in `scripts/unity_ui_import/photocraft_setup.py`. It comes from the PhotoCraft release, or from the copy in [this repository's releases](https://github.com/rickytheoldtree/unity-ui-import/releases) if that one is gone. For Linux there is no separate program to download, so get PhotoCraft in that version and set the variable.

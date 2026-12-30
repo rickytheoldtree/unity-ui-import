@@ -5,49 +5,41 @@ import hashlib
 import io
 import os
 import platform
-import shutil
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
 
 from .package_io import ExportError
 
-# PhotoCraft changes quickly, so this is the version this tool was tested with. When raising it, compare exports with
-# reference.png again and replace the checksums, which are those of the program itself.
+# PhotoCraft changes quickly, so only the version this tool was tested with is used, never one that happens to be
+# installed. When raising it, compare exports with reference.png again, publish a new copy and replace the checksums.
 VERSION = "0.25.0"
 RELEASE = f"https://github.com/storytold/photocraft/releases/download/v{VERSION}/"
+# Our own copy of the same programs, for the case that the release above disappears or changes.
+COPY = f"https://github.com/rickytheoldtree/unity-ui-import/releases/download/photocraft-cli-{VERSION}/"
+# Archives that hold the program, in the order they are tried, and the checksum of the program itself.
 BUILDS = {
-    ("Windows", "AMD64"): (f"photocraft-{VERSION}-windows-x64-portable.zip", "6e37965fd10e42b8fbfb01024fc6d6c61137ec7d09db194525e425d70eba8b53"),
-    ("Windows", "ARM64"): (f"photocraft-{VERSION}-windows-arm64-portable.zip", "566fad8e232805515dc5061e93777d08c398061eda8ac5b334bee16b97502889"),
-    ("Darwin", "arm64"): (f"photocraft-cli-{VERSION}-macos-aarch64.zip", "1acc725eac359aa54415ffbff4f6da407cc6b92589983d8e891b07057635eabf"),
-    ("Darwin", "x86_64"): (f"photocraft-cli-{VERSION}-macos-x86_64.zip", "9e891fc4a0cc78b11c2536f40f4b2fd56231b37ba05ff795d03023a7f4906fbd"),
+    ("Windows", "AMD64"): ((f"{RELEASE}photocraft-{VERSION}-windows-x64-portable.zip", f"{COPY}photocraft-cli-{VERSION}-windows-x64.zip"),
+                           "6e37965fd10e42b8fbfb01024fc6d6c61137ec7d09db194525e425d70eba8b53"),
+    ("Windows", "ARM64"): ((f"{RELEASE}photocraft-{VERSION}-windows-arm64-portable.zip", f"{COPY}photocraft-cli-{VERSION}-windows-arm64.zip"),
+                           "566fad8e232805515dc5061e93777d08c398061eda8ac5b334bee16b97502889"),
+    ("Darwin", "arm64"): ((f"{RELEASE}photocraft-cli-{VERSION}-macos-aarch64.zip", f"{COPY}photocraft-cli-{VERSION}-macos-aarch64.zip"),
+                          "1acc725eac359aa54415ffbff4f6da407cc6b92589983d8e891b07057635eabf"),
+    ("Darwin", "x86_64"): ((f"{RELEASE}photocraft-cli-{VERSION}-macos-x86_64.zip", f"{COPY}photocraft-cli-{VERSION}-macos-x86_64.zip"),
+                           "9e891fc4a0cc78b11c2536f40f4b2fd56231b37ba05ff795d03023a7f4906fbd"),
 }
 PROGRAM = "photocraft-cli.exe" if os.name == "nt" else "photocraft-cli"
 DOWNLOADED = Path(__file__).resolve().parents[2] / ".photocraft" / VERSION / PROGRAM
 
 
 def find_photocraft() -> str | None:
-    """The downloaded program, or the one of an installed PhotoCraft."""
+    """The program that was downloaded, or the one chosen by hand."""
     chosen = os.environ.get("UI_IMPORT_PHOTOCRAFT")
-    if chosen:
-        if not Path(chosen).is_file():
-            raise ExportError(f"UI_IMPORT_PHOTOCRAFT points to a file that does not exist: {chosen}")
-        return chosen
-    if DOWNLOADED.is_file():
-        return str(DOWNLOADED)
-    if os.name == "nt":
-        # The installer leaves PATH alone but records its folder.
-        import winreg
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            try:
-                with winreg.OpenKey(root, r"Software\PhotoCraft", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
-                    program = Path(winreg.QueryValueEx(key, "InstallDir")[0]) / PROGRAM
-            except OSError:
-                continue
-            if program.is_file():
-                return str(program)
-    return shutil.which(PROGRAM)
+    if chosen and not Path(chosen).is_file():
+        raise ExportError(f"UI_IMPORT_PHOTOCRAFT points to a file that does not exist: {chosen}")
+    return chosen or (str(DOWNLOADED) if DOWNLOADED.is_file() else None)
 
 
 class _RemoteFile(io.RawIOBase):
@@ -70,6 +62,8 @@ class _RemoteFile(io.RawIOBase):
                     problem = "the connection was cut"
             except OSError as exc:
                 problem = exc
+                if isinstance(exc, urllib.error.HTTPError) and exc.code < 500:
+                    break
         raise ExportError(f"Could not download {self.url}: {problem}")
 
     def readable(self):
@@ -94,20 +88,13 @@ class _RemoteFile(io.RawIOBase):
         return count
 
 
-def download_photocraft(progress=None) -> dict:
-    """Fetch the program out of the release archive, without the desktop app, and check it before it is put in place."""
-    notify = progress or (lambda message: None)
-    system = platform.system(), platform.machine()
-    if DOWNLOADED.is_file():
-        return {"program": str(DOWNLOADED), "version": VERSION, "downloaded": False}
-    if system not in BUILDS:
-        raise ExportError(f"There is no PhotoCraft command line program to download for {' '.join(system)}. Install PhotoCraft "
-                          "from https://github.com/storytold/photocraft/releases; photocraft-cli has to be on PATH or in UI_IMPORT_PHOTOCRAFT.")
-    archive, checksum = BUILDS[system]
-    DOWNLOADED.parent.mkdir(parents=True, exist_ok=True)
-    with (zipfile.ZipFile(io.BufferedReader(_RemoteFile(RELEASE + archive), 8 << 20)) as package,
+def _fetch(url: str, checksum: str, notify):
+    """Take the program out of an archive, without the rest of it, and check it before it is put in place."""
+    with (zipfile.ZipFile(io.BufferedReader(_RemoteFile(url), 8 << 20)) as package,
           tempfile.TemporaryDirectory(dir=DOWNLOADED.parent) as temp):
-        member = next(item for item in package.infolist() if item.filename.rpartition("/")[2] == PROGRAM)
+        member = next((item for item in package.infolist() if item.filename.rpartition("/")[2] == PROGRAM), None)
+        if member is None:
+            raise ExportError(f"{url} does not hold {PROGRAM}.")
         partial, digest, done, shown = Path(temp) / PROGRAM, hashlib.sha256(), 0, 0
         notify(f"Downloading PhotoCraft {VERSION}, {member.compress_size / 1e6:.0f} MB…")
         with package.open(member) as source, partial.open("wb") as target:
@@ -119,7 +106,29 @@ def download_photocraft(progress=None) -> dict:
                     shown = done * 4 // member.file_size
                     notify(f"{shown * 25}%")
         if digest.hexdigest() != checksum:
-            raise ExportError("The downloaded program does not match its known checksum and was deleted.")
+            raise ExportError(f"The program from {url} does not match its known checksum and was deleted.")
         partial.chmod(0o755)
         os.replace(partial, DOWNLOADED)
-    return {"program": str(DOWNLOADED), "version": VERSION, "downloaded": True}
+
+
+def download_photocraft(progress=None) -> dict:
+    """Put the tested version of the program into the skill folder."""
+    notify = progress or (lambda message: None)
+    result = {"program": str(DOWNLOADED), "version": VERSION}
+    if DOWNLOADED.is_file():
+        return {**result, "downloaded": False}
+    system = platform.system(), platform.machine()
+    if system not in BUILDS:
+        raise ExportError(f"There is no PhotoCraft command line program to download for {' '.join(system)}. Get PhotoCraft {VERSION} "
+                          "from https://github.com/storytold/photocraft/releases and set UI_IMPORT_PHOTOCRAFT to the path of its photocraft-cli.")
+    urls, checksum = BUILDS[system]
+    DOWNLOADED.parent.mkdir(parents=True, exist_ok=True)
+    problems = []
+    for url in urls:
+        try:
+            _fetch(url, checksum, notify)
+            return {**result, "downloaded": True}
+        except (ExportError, zipfile.BadZipFile) as exc:
+            problems.append(str(exc))
+            notify(problems[-1])
+    raise ExportError(" ".join(problems))

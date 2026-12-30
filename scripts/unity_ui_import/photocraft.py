@@ -156,7 +156,7 @@ class PhotoCraft:
 
     def __init__(self, program: str | None, source: Path, progress=None):
         self.program, self.path, self.notify = program, source, progress or (lambda message: None)
-        self.problem = "" if program else "PhotoCraft is missing: ask the user whether to download it (about 90 MB, get-photocraft), then export again."
+        self.problem = "" if program else "PhotoCraft's program has not been downloaded: ask the user whether to do that (about 90 MB, get-photocraft), then export again."
         self.session = self.folder = None
         self.documents: dict[int, _Document] = {}
 

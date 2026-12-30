@@ -14,7 +14,7 @@
 
 需要 Python 3.12 以上。Python 环境由 AI 在第一次使用时按 `SKILL.md` 建好，不用手动准备。更新用 `git pull`。
 
-不需要安装 Photoshop。图层效果由免费修图软件 [PhotoCraft](https://github.com/storytold/photocraft) 的命令行程序来画；本机没有时，AI 会先问你，同意后只下载这一个程序（约 90 MB）到 skill 文件夹里。
+不需要安装 Photoshop。图层效果由免费修图软件 [PhotoCraft](https://github.com/storytold/photocraft) 的命令行程序来画；第一次用到时，AI 会先问你，同意后只下载这一个程序（约 90 MB）到 skill 文件夹里。版本是固定的，PhotoCraft 以后更新不影响使用。
 
 目前只在 Windows 上测试过。
 
@@ -72,4 +72,4 @@ $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s te
 
 H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。用 PhotoCraft 画图的测试也一样，可以用 `scripts/ui.py get-photocraft` 下载。
 
-查找 PhotoCraft 的顺序：环境变量 `UI_IMPORT_PHOTOCRAFT`（`photocraft-cli` 的路径）、`.photocraft/` 里下载的程序、本机安装的 PhotoCraft、`PATH`。下载的版本和校验值写在 `scripts/unity_ui_import/photocraft_setup.py`。Linux 没有单独的命令行包可下载，需要自己安装 PhotoCraft。
+只使用下载到 `.photocraft/` 里的程序，不用本机安装的 PhotoCraft；想试别的版本，把环境变量 `UI_IMPORT_PHOTOCRAFT` 设为它的 `photocraft-cli` 路径。版本和校验值写在 `scripts/unity_ui_import/photocraft_setup.py`。程序从 PhotoCraft 官方 Release 下载，官方的没了就用[本仓库 Release](https://github.com/rickytheoldtree/unity-ui-import/releases) 里的备份。Linux 没有单独的命令行包，需要自己取得同一版本的 PhotoCraft 并设置这个变量。
