@@ -14,7 +14,9 @@
 
 需要 Python 3.12 以上。Python 环境由 AI 在第一次使用时按 `SKILL.md` 建好，不用手动准备。更新用 `git pull`。
 
-目前只在 Windows 上测试过；用 Photoshop 渲染的功能只支持 Windows。
+不需要安装 Photoshop。图层效果由免费修图软件 [PhotoCraft](https://github.com/storytold/photocraft) 的命令行程序来画；本机没有时，AI 会先问你，同意后只下载这一个程序（约 90 MB）到 skill 文件夹里。
+
+目前只在 Windows 上测试过。
 
 ## 使用
 
@@ -34,7 +36,7 @@ AI 会先看清文件，再取图、查重、放进项目、搭界面、对比�
 
 - 默认导出美术保存时的画面。隐藏内容会列出来，可以单独取图，也可以切换显隐后导出另一个状态。
 - 智能对象和带效果的分组默认合成一张图，也可以拆开、合并或按原始尺寸取图。
-- 阴影、描边、渐变等效果默认是近似渲染。本机有 Photoshop 时可以交给它画，结果与 PS 一致，已在 Photoshop CC 2018（64 位）上验证。
+- 阴影、描边、渐变等效果由 PhotoCraft 画，和 Photoshop 非常接近，只有带描边的文字边缘可能略有出入。没有 PhotoCraft 时是近似渲染，报告会列出受影响的图。
 - 改版稿可以和旧版比较，只处理变了的图层；颜色、字号、描边、投影这类微调直接给出改动前后的数值。
 - 要求 RGB、8 bit，画布不超过 3200 万像素，文件不超过 4 GB。请美术保存时开启“最大兼容性”，否则没有参考图可比。
 
@@ -68,4 +70,6 @@ python -m venv .venv
 $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。会打开 Photoshop 的测试默认跳过，改了 `photoshop_export.jsx` 时先设 `$env:UI_IMPORT_TEST_PHOTOSHOP = 1` 再跑。
+H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。用 PhotoCraft 画图的测试也一样，可以用 `scripts/ui.py get-photocraft` 下载。
+
+查找 PhotoCraft 的顺序：环境变量 `UI_IMPORT_PHOTOCRAFT`（`photocraft-cli` 的路径）、`.photocraft/` 里下载的程序、本机安装的 PhotoCraft、`PATH`。下载的版本和校验值写在 `scripts/unity_ui_import/photocraft_setup.py`。Linux 没有单独的命令行包可下载，需要自己安装 PhotoCraft。

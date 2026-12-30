@@ -17,8 +17,9 @@ from psd_tools.constants import BlendMode
 
 from . import __version__
 from .package_io import ExportError, file_sha256, output_state, report_html, staging_folder, write_json
+from .photocraft import PhotoCraft
 from .resources import ResourceStore
-from .source_tree import SourceNode, SourceTree, apply_visibility, content_box, hidden_while, map_render, revealed
+from .source_tree import SourceContext, SourceNode, SourceTree, apply_visibility, content_box, effectful, hidden_while, map_render, open_psd, revealed
 
 NODE_OPTIONS = {"merge", "ignore", "name", "border", "expand", "effectsOn"}
 
@@ -62,10 +63,6 @@ def _text(layer) -> dict | None:
     return result
 
 
-def _effectful(layer) -> bool:
-    return bool(layer.effects and layer.effects.enabled and len(layer.effects))
-
-
 def _needs_backdrop(layer) -> bool:
     return (not layer.clipping and (layer.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH)
                                    or isinstance(layer, AdjustmentLayer)))
@@ -84,11 +81,11 @@ def _split_backdrop(children: list[SourceNode]) -> int:
     return count
 
 
-def _native_reasons(layer, document) -> list[str]:
+def _inexact_reasons(layer, document) -> list[str]:
     """Why psd-tools may differ from Photoshop for one rendered sprite.
 
     Stored layer pixels already come from Photoshop; only effects, adjustments, blending and
-    fills redrawn from vector data are computed by psd-tools. Empty means no Photoshop pass is needed.
+    fills redrawn from vector data are computed by psd-tools. Empty means psd-tools draws it exactly.
     """
     reasons = set()
     stack = list(layer) if layer is document else [layer, *([] if layer.is_group() else layer.clip_layers)]
@@ -98,7 +95,7 @@ def _native_reasons(layer, document) -> list[str]:
             continue
         if isinstance(item, AdjustmentLayer):
             reasons.add("adjustment")
-        if _effectful(item):
+        if effectful(item):
             reasons.add("effects")
         if item.blend_mode not in (BlendMode.NORMAL, BlendMode.PASS_THROUGH):
             reasons.add("blendMode")
@@ -128,7 +125,7 @@ def open_document(source: str | Path) -> tuple[Path, PSDImage]:
     width, height = int.from_bytes(header[18:22], "big"), int.from_bytes(header[14:18], "big")
     if not width or not height or width * height > 32_000_000:
         raise ExportError("The canvas is larger than 32 million pixels; split it by page.")
-    psd = PSDImage.open(source)
+    psd = open_psd(source)
     if psd.depth != 8 or psd.color_mode.name != "RGB":
         raise ExportError("Only RGB, 8 bit documents are supported; convert it in Photoshop and save a copy.")
     return source, psd
@@ -148,7 +145,7 @@ def _viewport(layer, document) -> tuple[int, int, int, int]:
     # Fills and other layers without bounds may cover everything.
     if any(not item.is_group() and not isinstance(item, AdjustmentLayer) and item.width * item.height == 0 for item in layers):
         return whole
-    box, margin = content_box(layer), 400 if any(_effectful(item) for item in layers) else 2
+    box, margin = content_box(layer), 400 if any(effectful(item) for item in layers) else 2
     left, top = max(0, box[0] - margin), max(0, box[1] - margin)
     right, bottom = min(document.width, box[2] + margin), min(document.height, box[3] + margin)
     return (left, top, right, bottom) if right > left and bottom > top else whole
@@ -167,6 +164,15 @@ def _render(layer, document, ignore_preview=False) -> tuple[Image.Image, tuple] 
     return rendered.convert("RGBA").crop(box), (box[0] + view[0], box[1] + view[1], box[2] + view[0], box[3] + view[1])
 
 
+def _draw(painter: PhotoCraft, layer, context: SourceContext, reasons: list[str], styled=(), ignore_preview=False):
+    """What _render returns, and the reasons why the picture is only approximate. PhotoCraft draws what psd-tools can't."""
+    drawn = painter.draw(layer, context, styled) if reasons else None
+    if drawn and drawn[0]:
+        return (*drawn, [])
+    # PhotoCraft may also overlook a layer; an approximate picture is better than losing it.
+    return (*_render(layer, context.document, ignore_preview), reasons)
+
+
 def _node(item: SourceNode, parent_id: str, settings: dict, kind: str, psd, name: str) -> dict:
     layer, context = item.layer, item.context
     document = layer is psd
@@ -178,9 +184,6 @@ def _node(item: SourceNode, parent_id: str, settings: dict, kind: str, psd, name
             "sourceName": name if document else layer.name,
             "sourcePath": [] if document else item.names,
             "sourceLayerPath": [] if document else item.source_layer_path,
-            "sourceClipLayerIds": [] if document else [int(clip.layer_id) for clip in layer.clip_layers if clip.visible],
-            "sourceTransform": list(context.transform), "sourceClip": list(context.clip),
-            "sourceCanvas": [context.document.width, context.document.height],
             "sourceLayerId": -1 if document else int(layer.layer_id),
             "kind": kind, "visible": True, "rect": _geometry(box), "layoutRect": _geometry(box), "asset": "", "assetId": "",
             "opacity": 1.0, "border": settings.get("border", [0, 0, 0, 0]),
@@ -225,11 +228,21 @@ def _covered(nodes: list[dict], shown: list[str], folder: Path):
             yield node, above
 
 
+def _drawn_by(painter: PhotoCraft, nodes: list[dict], issues: list[dict]) -> dict:
+    """Report fields about the renderer. Without approximate images the notes on effects say nothing new."""
+    approximated = [node["id"] for node in nodes if node.get("approximated")]
+    if not approximated:
+        issues[:] = [issue for issue in issues if issue["code"] not in ("LAYER_EFFECTS", "ADJUSTMENT_LAYER")]
+    because = painter.problem or "PhotoCraft drew nothing for them; compare them with reference.png."
+    return {"approximated": approximated, "approximatedBecause": because if approximated else ""}
+
+
 def export_psd(source: str | Path, output: str | Path, config: dict | None = None,
-               progress: Callable[[str], None] | None = None) -> dict:
+               progress: Callable[[str], None] | None = None, photocraft: str | None = None) -> dict:
     """Export the page an artist sees as an engine-neutral package. Geometry is canvas-space, top-left, pixels.
 
-    config.show and config.hide switch layers first, to export another state kept in the same file."""
+    config.show and config.hide switch layers first, to export another state kept in the same file.
+    photocraft is the program that draws effects exactly; without it they are approximate."""
     notify = progress or (lambda message: None)
     config = config or {}
     unknown = set(config) - {"schemaVersion", "nodes", "smartDepth", "show", "hide"}
@@ -267,8 +280,8 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                            "bounds": _geometry(item.box), "text": _text(layer),
                            "smartExpanded": item.expanded, "smartFallbackReason": item.smart_reason})
         if isinstance(layer, AdjustmentLayer):
-            issue("ADJUSTMENT_LAYER", "Adjustment layers are only partly supported; check the result or render with Photoshop.", item.id)
-        if _effectful(layer):
+            issue("ADJUSTMENT_LAYER", "Adjustment layers are only partly supported without PhotoCraft; check the result.", item.id)
+        if effectful(layer):
             issue("LAYER_EFFECTS", "Has layer effects; compare the reference picture with the reconstructed one.", item.id)
         if layer.kind == "artboard":
             issue("ARTBOARD", "Has an artboard; the whole document canvas is exported.", item.id)
@@ -289,13 +302,13 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     asked = set(overrides) & {entry["id"] for entry in hidden}
     if asked:
         raise ExportError(f"These nodes are hidden in the PSD: {sorted(asked)}. Add --show to export the page with them visible, or use --layers to get only these images.")
-    with staging_folder(output) as staging:
+    with staging_folder(output) as staging, PhotoCraft(photocraft, source, notify) as painter:
         assembled = Image.new("RGBA", psd.size, (0, 0, 0, 0))
         resources = ResourceStore(staging)
         render_cache = {}
         applied_settings = set()
 
-        # styles: (group layer ID, keeps style) for each split ancestor group whose own style Photoshop applies.
+        # styles: (group layer, children that keep its style or None for all) for each split group around the layer.
         def emit(item, parent_id, inherited_visible=True, force_merge=False, styles=()):
             layer = item.layer
             is_document = layer is psd
@@ -316,14 +329,14 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                 needed = backdrop > 0
                 carries = False
                 if not is_document and not item.expanded:
-                    carries = (layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or _effectful(layer)
+                    carries = (layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or effectful(layer)
                                or layer.has_clip_layers())
                 if settings.get("merge") is False and (needed or carries):
-                    # Explicitly split: Photoshop applies the group's own style to each isolated child, computed from
+                    # Explicitly split: PhotoCraft applies the group's own style to each isolated child, computed from
                     # that child alone. effectsOn limits it to the children that carry the group's outline.
-                    issue("MERGE_DISABLED", "The group was split as configured. Its own effects, opacity and mask only reach the children when Photoshop renders them; clipping and blending across layers are not kept.", node_id)
+                    issue("MERGE_DISABLED", "The group was split as configured. Its own effects, opacity and mask only reach the children when PhotoCraft draws them; clipping and blending across layers are not kept.", node_id)
                     if carries:
-                        styles = styles + ((int(layer.layer_id), None if "effectsOn" not in settings else frozenset(settings["effectsOn"])),)
+                        styles = styles + ((layer, None if "effectsOn" not in settings else frozenset(settings["effectsOn"])),)
                     backdrop = 0
                 else:
                     merge = carries or backdrop == len(item.children) or needed and not any(
@@ -342,10 +355,12 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                     emit(child, parent_id, visible, styles=inherited)
                 return
             notify(f"Rendering {len(nodes) + 1}: {'whole document' if is_document else layer.name}")
-            cache_key = (id(item.context.document), id(layer))
+            styled = [group for group, keep in styles if keep is None]
+            cache_key = (id(item.context.document), id(layer), *map(id, styled))
             if cache_key not in render_cache:
-                render_cache[cache_key] = _render(layer, item.context.document, bool(visibility))
-            rendered, local_box = render_cache[cache_key]
+                reasons = sorted({*_inexact_reasons(layer, psd), *(["groupEffects"] if styled else [])})
+                render_cache[cache_key] = _draw(painter, layer, item.context, reasons, styled, bool(visibility))
+            rendered, local_box, approximated = render_cache[cache_key]
             if rendered is None:
                 issue("EMPTY_RENDER", "This layer has no pixels to export.", node_id)
                 return
@@ -356,10 +371,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             node = _node(item, parent_id, settings, "image", psd, source.stem)
             _place(node, resource, box)
             node["merged"] = bool(group)
-            plain = [group for group, keep in styles if keep is not None]
-            node["nativeReasons"] = sorted(set(_native_reasons(layer, psd)) | ({"groupEffects"} if len(plain) < len(styles) else set()))
-            if plain:
-                node["hideEffectsOf"] = plain
+            node["approximated"] = approximated
             nodes.append(node)
             assembled.alpha_composite(cropped, (box[0], box[1]))
             border = node["border"]
@@ -374,15 +386,13 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
             names = [child.layer.name for child in lower if child.layer.visible]
             notify(f"Rendering {len(nodes) + 1}: {' + '.join(names)}")
             with hidden_while([child.layer for child in upper]):
-                rendered, box = _render(layer, item.context.document, ignore_preview=True)
-                reasons = _native_reasons(layer, psd)
+                rendered, box, approximated = _draw(painter, layer, item.context, _inexact_reasons(layer, psd), ignore_preview=True)
             cropped, box = map_render(rendered, item.context, box) if rendered is not None else (None, None)
             if cropped is None:
                 return
             issue("BACKDROP_MERGED", f"{', '.join(names)} are linked by a blend mode or an adjustment layer and became one image; the layers above stay separate.", node_id, "info")
             node = _node(item, parent_id, overrides.get(node_id, {}), "image", psd, source.stem)
-            node.update(id=node_id, sourceName=" + ".join(names), merged=True, nativeReasons=reasons,
-                        hideLayerIds=[int(child.layer.layer_id) for child in upper if child.layer.visible])
+            node.update(id=node_id, sourceName=" + ".join(names), merged=True, approximated=approximated)
             if "name" not in overrides.get(node_id, {}):
                 node["name"] = node_id
             _place(node, resources.add(cropped, node_id), box)
@@ -426,8 +436,9 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                     issue("VISUAL_DIFFERENCE", f"{fraction:.2%} of the pixels differ from the picture stored in the PSD by more than the tolerance; check the report.")
             else:
                 issue("REFERENCE_SIZE", "The stored picture and the canvas have different sizes.")
+        drawn_by = _drawn_by(painter, nodes, issues)
         layout = {"schemaVersion": 1, "generator": f"unity-ui-import/{__version__}", "documentId": document_id,
-                  "name": source.stem, "width": psd.width, "height": psd.height, "renderBackend": "psd-tools",
+                  "name": source.stem, "width": psd.width, "height": psd.height,
                   "origin": "topLeft", "units": "px", "colorSpace": "sRGB", "drawOrder": "backToFront",
                   "sourceSha256": file_sha256(source), "nodes": nodes, "assets": resources.records(),
                   "visibility": {str(key): value for key, value in visibility.items()},
@@ -438,7 +449,7 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
                   "spriteCount": len(resources.assets), "imageNodeCount": sum(bool(n["asset"]) for n in nodes),
                   "reusedImageCount": sum(bool(n["asset"]) for n in nodes) - len(resources.assets),
                   "expandedSmartObjectCount": sum(bool(node.get("smartExpanded")) for node in nodes),
-                  "comparison": comparison, "hidden": hidden, "issues": issues}
+                  "comparison": comparison, "hidden": hidden, **drawn_by, "issues": issues}
         write_json(staging / "layout.json", layout)
         write_json(staging / "source-layers.json", {"layers": raw_layers})
         write_json(staging / "report.json", report)
@@ -449,8 +460,8 @@ def export_psd(source: str | Path, output: str | Path, config: dict | None = Non
     return {"output": str(output), **report}
 
 
-def _embedded_image(layer) -> Image.Image:
-    """A smart object's own content at the size the artist drew it."""
+def _embedded_image(layer, painter: PhotoCraft) -> tuple[Image.Image, list[str]]:
+    """A smart object's own content at the size the artist drew it, and why it is only approximate."""
     try:
         smart = layer.smart_object
         if smart.kind != "data":
@@ -460,22 +471,24 @@ def _embedded_image(layer) -> Image.Image:
         raise ExportError(f"'{layer.name}' holds no readable embedded content: {exc}") from exc
     if data[:4] != b"8BPS":
         try:
-            return Image.open(io.BytesIO(data)).convert("RGBA")
+            return Image.open(io.BytesIO(data)).convert("RGBA"), []
         except OSError as exc:
             raise ExportError(f"The embedded content of '{layer.name}' is not an image, so it has no original size.") from exc
-    document = PSDImage.open(io.BytesIO(data))
+    document = open_psd(io.BytesIO(data))
     stored = document.topil(apply_icc=True)
     # Photoshop's stored composite is exact, but a file saved without transparency has a filled background there.
     if stored is not None and "A" in stored.getbands() and stored.getchannel("A").getextrema()[0] < 255:
-        return stored.convert("RGBA")
-    rendered = document.composite(ignore_preview=True, apply_icc=True)
+        return stored.convert("RGBA"), []
+    rendered, box, reasons = _draw(painter, document, SourceContext(document, data=data), _inexact_reasons(document, document), ignore_preview=True)
     if rendered is None:
         raise ExportError(f"The embedded document of '{layer.name}' has nothing visible.")
-    return rendered.convert("RGBA")
+    image = Image.new("RGBA", document.size, (0, 0, 0, 0))
+    image.paste(rendered, box[:2])
+    return image, reasons
 
 
 def export_layers(source: str | Path, output: str | Path, picks: list[str] | None = None, *, hidden: bool = False,
-                  native: bool = False, progress: Callable[[str], None] | None = None) -> dict:
+                  native: bool = False, progress: Callable[[str], None] | None = None, photocraft: str | None = None) -> dict:
     """Export chosen layers or groups, each as one image and whether or not it is visible in the PSD.
 
     A pick is a node ID, or several joined by "+" to be combined into one image. hidden adds everything a normal
@@ -507,7 +520,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
         raise ExportError("No layers to export." + (" This PSD has no hidden content." if hidden else ""))
     order = {item.id: number for number, item in enumerate(tree.raw)}
     nodes = []
-    with staging_folder(output) as staging:
+    with staging_folder(output) as staging, PhotoCraft(photocraft, source, notify) as painter:
         resources = ResourceStore(staging)
         assembled = Image.new("RGBA", psd.size, (0, 0, 0, 0))
         for group in groups:
@@ -516,7 +529,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
             notify(f"Rendering {len(nodes) + 1}: {' + '.join(item.layer.name for item in items)}")
             reasons, size = set(), None
             if native and len(items) == 1 and first.layer.kind == "smartobject":
-                image, box = _embedded_image(first.layer), first.box
+                (image, reasons), box = _embedded_image(first.layer, painter), first.box
                 size = [image.width, image.height]
                 trim = image.getchannel("A").getbbox()
                 image = image.crop(trim) if trim else None
@@ -524,8 +537,8 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
                 sheet, image = Image.new("RGBA", psd.size, (0, 0, 0, 0)), None
                 for item in items:
                     with revealed(item.layer):
-                        part, box = _render(item.layer, item.context.document)
-                        reasons.update(_native_reasons(item.layer, psd))
+                        part, box, inexact = _draw(painter, item.layer, item.context, _inexact_reasons(item.layer, psd))
+                        reasons.update(inexact)
                     part, box = map_render(part, item.context, box) if part is not None else (None, None)
                     if part is not None:
                         sheet.alpha_composite(part, box[:2])
@@ -534,7 +547,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
                         issue("OUTSIDE_CANVAS", "Part of the layer is outside the canvas; the image is cut at the canvas edge.", item.id, "info")
                     parent = item.layer.parent
                     while parent is not None and parent is not item.context.document:
-                        if parent.opacity != 255 or parent.has_mask() or parent.has_vector_mask() or _effectful(parent):
+                        if parent.opacity != 255 or parent.has_mask() or parent.has_vector_mask() or effectful(parent):
                             issue("PARENT_STYLE", f"The group around it, '{parent.name}', has opacity, a mask or effects that are not in this image.", item.id)
                         parent = parent.parent
                 box = sheet.getchannel("A").getbbox()
@@ -547,7 +560,7 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
                 continue
             node = _node(first, "", {}, "image", psd, source.stem)
             node.update(id=node_id, name=node_id, sourceName=" + ".join(item.layer.name for item in items),
-                        merged=len(items) > 1 or first.layer.is_group(), nativeReasons=sorted(reasons),
+                        merged=len(items) > 1 or first.layer.is_group(), approximated=sorted(reasons),
                         sourceVisible=all(item.layer.is_visible() for item in items))
             if len(items) > 1:
                 node["combined"] = [item.id for item in items]
@@ -563,13 +576,14 @@ def export_layers(source: str | Path, output: str | Path, picks: list[str] | Non
         reference = psd.topil(apply_icc=True)
         if reference is not None:
             reference.convert("RGBA").save(staging / "reference.png")
+        drawn_by = _drawn_by(painter, nodes, issues)
         layout = {"schemaVersion": 1, "generator": f"unity-ui-import/{__version__}", "documentId": state.get("documentId") or uuid.uuid4().hex,
-                  "name": source.stem, "width": psd.width, "height": psd.height, "renderBackend": "psd-tools", "selection": True,
+                  "name": source.stem, "width": psd.width, "height": psd.height, "selection": True,
                   "origin": "topLeft", "units": "px", "colorSpace": "sRGB", "drawOrder": "backToFront",
                   "sourceSha256": file_sha256(source), "nodes": nodes, "assets": resources.records(),
                   "reviewRequired": any(item["severity"] == "warning" for item in issues), "issues": issues}
         report = {"reviewRequired": layout["reviewRequired"], "nodeCount": len(nodes), "spriteCount": len(resources.assets),
-                  "imageNodeCount": len(nodes), "reusedImageCount": len(nodes) - len(resources.assets), "comparison": None, "issues": issues}
+                  "imageNodeCount": len(nodes), "reusedImageCount": len(nodes) - len(resources.assets), "comparison": None, **drawn_by, "issues": issues}
         write_json(staging / "layout.json", layout)
         write_json(staging / "report.json", report)
         write_json(staging / ".ui-import-state.json", {"documentId": layout["documentId"], "sourcePath": str(source)})

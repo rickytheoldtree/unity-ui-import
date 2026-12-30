@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 from psd_tools import PSDImage
-from psd_tools.constants import BlendMode
+from psd_tools.constants import BlendMode, Tag
+from psd_tools.psd.descriptor import Bool, Descriptor, List
 
 from .package_io import ExportError
 
@@ -23,6 +24,7 @@ class SourceContext:
     names: tuple[str, ...] = ()
     depth: int = 0
     clip: tuple[float, float, float, float] = (0, 0, 0, 0)
+    data: bytes | None = None  # the file itself, for a document embedded in a smart object
 
     def map_box(self, box):
         sx, sy, tx, ty = self.transform
@@ -54,6 +56,25 @@ def _local_id(layer, chain, counts):
     if raw_id >= 0 and counts[raw_id] == 1:
         return f"l_{raw_id}"
     return "f_" + hashlib.sha256("/".join(map(str, chain)).encode()).hexdigest()[:16]
+
+
+def open_psd(source) -> PSDImage:
+    """Open a PSD so that every effect in it counts.
+
+    psd-tools leaves out effects without a "present" mark, but some files never write it and Photoshop shows them."""
+    document = PSDImage.open(source)
+    for layer in document.descendants():
+        for tag in (Tag.OBJECT_BASED_EFFECTS_LAYER_INFO, Tag.OBJECT_BASED_EFFECTS_LAYER_INFO_V0, Tag.OBJECT_BASED_EFFECTS_LAYER_INFO_V1):
+            settings = layer.tagged_blocks.get_data(tag)
+            for value in settings.values() if isinstance(settings, Descriptor) else ():
+                for effect in value if isinstance(value, List) else [value]:
+                    if isinstance(effect, Descriptor) and b"enab" in effect and b"present" not in effect:
+                        effect[b"present"] = Bool(True)
+    return document
+
+
+def effectful(layer) -> bool:
+    return bool(layer.effects and layer.effects.enabled and len(layer.effects))
 
 
 def set_visible(layer, visible):
@@ -238,7 +259,7 @@ class SourceTree:
         layer, context = node.layer, node.context
         if (layer.opacity != 255 or layer.has_mask() or layer.has_vector_mask() or layer.clipping
                 or layer.has_clip_layers() or layer.blend_mode != BlendMode.NORMAL
-                or (layer.effects and layer.effects.enabled and len(layer.effects))):
+                or effectful(layer)):
             node.smart_reason = "It has an outer mask, clipping, opacity or effects and stays one image."
         else:
             try:
@@ -262,7 +283,7 @@ class SourceTree:
                             elif self.total_embedded_bytes + len(data) > 2 * 1024**3:
                                 node.smart_reason = "The expanded documents add up to more than 2 GB, so it stays one image."
                             else:
-                                self.parsed[identity] = PSDImage.open(io.BytesIO(data))
+                                self.parsed[identity] = open_psd(io.BytesIO(data))
                                 self.total_embedded_bytes += len(data)
                     embedded = self.parsed.get(identity)
                     if embedded is not None:
@@ -273,7 +294,7 @@ class SourceTree:
                             node.smart_reason = "The embedded document is not RGB 8 bit, so it stays one image."
                         else:
                             child_context = SourceContext(embedded, transform, tuple(node.source_layer_path), node.id + "__",
-                                                          tuple(node.names), context.depth + 1, context.clip)
+                                                          tuple(node.names), context.depth + 1, context.clip, data)
                             mapped = child_context.map_box((0, 0, embedded.width, embedded.height))
                             child_context.clip = (max(context.clip[0], mapped[0]), max(context.clip[1], mapped[1]),
                                                   min(context.clip[2], mapped[2]), min(context.clip[3], mapped[3]))

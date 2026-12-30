@@ -20,7 +20,6 @@ Exporting into the same folder again updates the files. Old slices no longer in 
 | Field | Meaning |
 | --- | --- |
 | `width`, `height` | Canvas size |
-| `renderBackend` | `psd-tools`, `photoshop`, `hybrid` (Photoshop drew only the images with effects) or `browser` |
 | `selection` | True when only some images were picked; together they don't make the whole page |
 | `visibility` | Layers switched before the export: `{layer ID: shown or not}` |
 | `nodes` | Nodes from back to front, parents before children |
@@ -41,12 +40,11 @@ Node fields:
 | `merged` | The whole group became one image |
 | `combined` | The layers it was combined from (`--layers a+b`) |
 | `nativeSize` | Exported at its original size, which differs from `rect` |
+| `sourceLayerPath` | PSD only: the Photoshop layer IDs from the outermost file down to the layer; more than one inside smart objects |
 | `sourceVisible` | For images taken on their own: whether the layer is visible in the PSD |
-| `nativeReasons` | Why only Photoshop can draw it exactly; an empty list means it is already exact |
+| `approximated` | PSD only: why the image is only approximate, such as `effects` or `blendMode`; an empty list means it is not. `report.json` lists all of these images under `approximated`, with the cause under `approximatedBecause` |
 
 Opacity is already drawn into the image; don't multiply it again.
-
-`sourceLayerPath`, `sourceTransform`, `sourceClip`, `sourceCanvas`, `sourceClipLayerIds`, `hideEffectsOf` and `hideLayerIds` are for the Photoshop render job.
 
 ## motion.json
 

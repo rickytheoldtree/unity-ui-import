@@ -51,7 +51,6 @@ def _parser() -> argparse.ArgumentParser:
     psd.add_argument("--hide", help="hide these layers before exporting the page")
     psd.add_argument("--config", type=Path, help="slicing config (JSON): split or merge groups, names, 9-slice borders and so on")
     psd.add_argument("--smart-depth", type=int, choices=range(5), help="how many levels of smart objects to expand; 0 by default, which keeps them whole")
-    psd.add_argument("--photoshop", action="store_true", help="render the slices with effects again in the installed Photoshop")
     h5 = export.add_argument_group("H5")
     h5.add_argument("--seconds", type=float, default=4, help="how long to record, 4 seconds by default")
     h5.add_argument("--at", help="moments (ms) to take reference frames at, separated by commas; 6 evenly spaced frames by default")
@@ -88,26 +87,18 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--design-area", help="region of the design to compare: x,y,width,height")
     compare.add_argument("--shot-area", help="matching region of the screenshot: x,y,width,height")
 
-    photoshop = commands.add_parser("photoshop-render", help="render the slices with effects in an existing export again in the installed Photoshop")
-    photoshop.add_argument("output", type=Path, help="export folder")
-    photoshop.add_argument("--all-nodes", action="store_true", help="let Photoshop render every slice")
-    job = commands.add_parser("photoshop-job", help="write a Photoshop script for someone to run by hand")
-    job.add_argument("output", type=Path)
-    job.add_argument("--all-nodes", action="store_true")
-    commands.add_parser("finalize-photoshop", help="merge the result of a script that was run by hand").add_argument("output", type=Path)
+    commands.add_parser("get-photocraft", help="download the program that draws PSD effects into the skill folder, about 90 MB")
     return parser
 
 
 def _package_summary(result: dict) -> dict:
     """The part of an export report worth reading; report.json keeps everything."""
-    layout = read_json(Path(result["output"]) / "layout.json")
-    native = [node["id"] for node in layout["nodes"] if node.get("asset") and node.get("nativeReasons")]
     issues = [issue for issue in result["issues"] if issue["code"] not in ("LAYER_EFFECTS", "SMART_OBJECT_KEPT", "ADJUSTMENT_LAYER")]
     comparison = result.get("comparison")
     return {"output": result["output"], "images": result["imageNodeCount"], "sprites": result["spriteCount"],
             **({"differentFromPhotoshop": f"{comparison['differentPixelFraction']:.2%}"} if comparison else {}),
-            **({"approximated": native, "approximatedNote": "These images have effects and are rendered approximately. For an exact result add --photoshop or run photoshop-render."}
-               if native and layout["renderBackend"] == "psd-tools" else {}),
+            **({"approximated": result["approximated"], "approximatedNote": "These images have effects and are only drawn approximately. " + result["approximatedBecause"]}
+               if result["approximated"] else {}),
             **({"hidden": result["hidden"]} if result.get("hidden") else {}),
             "issues": [{key: issue[key] for key in ("severity", "code", "nodeId", "message")} for issue in issues]}
 
@@ -146,10 +137,12 @@ def _export(args):
     if kind != "psd":
         raise ExportError("Images need no export, use import directly; export only takes PSD and H5.")
     from .exporter import export_layers, export_psd
+    from .photocraft_setup import find_photocraft
+    photocraft = find_photocraft()
     if args.layers or args.hidden:
         if args.show or args.hide or args.config or args.smart_depth is not None:
             raise ExportError("--layers/--hidden take single images and cannot be combined with --show, --hide, --config or --smart-depth.")
-        result = export_layers(args.source, args.output, _ids(args.layers), hidden=args.hidden, native=args.native, progress=_notify)
+        result = export_layers(args.source, args.output, _ids(args.layers), hidden=args.hidden, native=args.native, progress=_notify, photocraft=photocraft)
     else:
         if args.native:
             raise ExportError("--native needs --layers or --hidden.")
@@ -159,12 +152,7 @@ def _export(args):
         for key, value in (("show", args.show), ("hide", args.hide)):
             if value:
                 options[key] = [*options.get(key, []), *_ids(value)]
-        result = export_psd(args.source, args.output, options, progress=_notify)
-    if args.photoshop:
-        from .photoshop import native_nodes
-        if native_nodes(read_json(Path(result["output"]) / "layout.json")):
-            from .photoshop_automation import run_photoshop
-            result = run_photoshop(result["output"], progress=_notify)
+        result = export_psd(args.source, args.output, options, progress=_notify, photocraft=photocraft)
     _print(_package_summary(result))
 
 
@@ -191,15 +179,9 @@ def _run(args) -> int:
     elif args.command == "compare":
         from .compare import compare_images
         _print(compare_images(args.design, args.shot, args.output, args.design_area, args.shot_area))
-    elif args.command == "photoshop-render":
-        from .photoshop_automation import run_photoshop
-        _print(_package_summary(run_photoshop(args.output, all_nodes=args.all_nodes, progress=_notify)))
-    elif args.command == "photoshop-job":
-        from .photoshop import prepare_job
-        print(prepare_job(args.output, all_nodes=args.all_nodes))
-    elif args.command == "finalize-photoshop":
-        from .photoshop import finalize_job
-        _print(_package_summary(finalize_job(args.output)))
+    elif args.command == "get-photocraft":
+        from .photocraft_setup import download_photocraft
+        _print(download_photocraft(_notify))
     return 0
 
 

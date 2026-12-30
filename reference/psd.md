@@ -37,7 +37,7 @@
 | --- | --- |
 | `merge: true` | Turn the whole group into one image |
 | `merge: false` | Split a group that was merged automatically |
-| `effectsOn` | Used with `merge: false`: draw the group's own style (an outer glow, for example) only on these children, usually the card's base frame |
+| `effectsOn` | Used with `merge: false`: draw the group's own style (an outer glow, for example), opacity and mask only on these children, usually the card's base frame |
 | `expand: true` | Expand this smart object. They stay whole by default: the artist made it a smart object because it should be one image |
 | `ignore: true` | Don't export |
 | `name`, `border` | Name and 9-slice border (left, top, right, bottom); `import` picks them up |
@@ -48,14 +48,18 @@
 
 | Code | Meaning |
 | --- | --- |
-| `AUTO_MERGED` | The group has opacity, a mask, a style or clipped layers and would look different when split, so it became one image. If it really has to be split, set `merge: false` and add `--photoshop` |
+| `AUTO_MERGED` | The group has opacity, a mask, a style or clipped layers and would look different when split, so it became one image. If it really has to be split, set `merge: false` |
 | `BACKDROP_MERGED` | The lowest layers use blend modes and became one background, `…_base`; the layers above are not affected |
-| `MERGE_DISABLED` | Split as configured. The group's opacity, mask and clipping are not kept; rebuild them in Unity |
+| `MERGE_DISABLED` | Split as configured. PhotoCraft draws the group's opacity, mask and style into every child (or only into those in `effectsOn`), so don't apply them again in Unity; without PhotoCraft they are missing. Children that overlap or were blended with each other can look different |
 | `SHOWN_BUT_COVERED` | A layer from `--show` lies under another one; `--hide` the state above it as well |
 | `OUTSIDE_CANVAS` | The layer reaches beyond the canvas and its image is cut at the edge |
 | `PARENT_STYLE` | A layer taken on its own sits in a group with opacity, a mask or a style, which is not in this image |
-| `VISUAL_DIFFERENCE` | The slices put back together differ from the PSD's own composite. Try `--photoshop` first, then see in `difference.png` where |
+| `VISUAL_DIFFERENCE` | The slices put back together differ from the PSD's own composite. See in `difference.png` where |
 
-If `differentFromPhotoshop` is still above 1% after `--photoshop`, open `difference.png` and make sure the difference is not in an image you need.
+If `differentFromPhotoshop` is above 1%, open `difference.png` and make sure the difference is not in an image you need. Usual causes: glows and other blend modes, which look different once they are separate images (merge that group if it matters), and images listed under `approximated`.
 
-`--photoshop` redraws only the images with effects, usually in half a minute to a minute, and the Photoshop window may appear. The PSD must not have unsaved changes in Photoshop.
+## How effects are drawn
+
+The stored pixels of a layer are taken as they are. Only layers with effects, blend modes, adjustments, feathered masks or fills without pixels go to PhotoCraft, which runs without a window. Against Photoshop the colours are off by a few levels at most; the edges of stroked text can differ a little more.
+
+Images under `approximated` were drawn by psd-tools instead, because PhotoCraft is missing, failed, or drew nothing for them. Expect wrong strokes, glows and shadows there. Look at them with `sheet` next to `reference.png` before you use them.

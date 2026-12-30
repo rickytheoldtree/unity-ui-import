@@ -14,7 +14,9 @@ Put this repository into the skills folder of your AI tool, in a folder named `u
 
 It needs Python 3.12 or later. The AI prepares the Python environment on first use, as described in `SKILL.md`. Update with `git pull`.
 
-So far it has only been tested on Windows. Rendering with Photoshop works on Windows only.
+Photoshop is not needed. To draw layer effects the skill uses the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor. If it is not installed, the AI asks before it downloads just that program (about 90 MB) into the skill folder.
+
+So far it has only been tested on Windows.
 
 ## Use
 
@@ -34,7 +36,7 @@ The AI looks at the file first, then extracts images, checks for duplicates, put
 
 - Exports the picture as the artist saved it. Hidden content is listed and can be taken on its own, or you can switch layers and export another state.
 - Smart objects and groups with effects become one image by default; they can also be split, merged or taken at their original size.
-- Shadows, strokes, gradients and other effects are drawn approximately by default. With Photoshop installed it can draw them instead, with the same result as in Photoshop (tested with Photoshop CC 2018, 64 bit).
+- Shadows, strokes, gradients and other effects are drawn by PhotoCraft, very close to Photoshop; the edges of stroked text can differ slightly. Without PhotoCraft they are approximate, and the report lists which images that affects.
 - Compares a revised design with the old version, so only the changed layers need work. Small changes to colours, text sizes, strokes or shadows are given as old and new values.
 - Needs RGB, 8 bit, at most 32 million pixels and 4 GB. Save with "Maximize Compatibility" on, otherwise there is no reference picture to compare with.
 
@@ -68,4 +70,6 @@ python -m venv .venv
 $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-The H5 tests need Chrome or Edge and are skipped without them. The test that opens Photoshop is skipped by default; after changing `photoshop_export.jsx`, set `$env:UI_IMPORT_TEST_PHOTOSHOP = 1` and run it.
+The H5 tests need Chrome or Edge and are skipped without them. So are the tests that draw with PhotoCraft; `scripts/ui.py get-photocraft` downloads it.
+
+PhotoCraft is looked for in this order: the environment variable `UI_IMPORT_PHOTOCRAFT` (path of `photocraft-cli`), the downloaded program in `.photocraft/`, an installed PhotoCraft, `PATH`. The version to download and its checksums are in `scripts/unity_ui_import/photocraft_setup.py`. On Linux there is nothing to download separately, so install PhotoCraft there.

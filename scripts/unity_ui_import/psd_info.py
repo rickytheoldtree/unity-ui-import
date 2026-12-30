@@ -8,11 +8,11 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 from psd_tools.api.layers import AdjustmentLayer, FillLayer
 
-from .exporter import _effectful, _render, _text, open_document
+from .exporter import _render, _text, open_document
 from .matching import body_box, compare
 from .psd_style import hex_color, layer_style, style_changes
 from .sheet import label_font
-from .source_tree import SourceTree, revealed
+from .source_tree import SourceTree, effectful, revealed
 
 
 def _tree(psd, depth: int) -> SourceTree:
@@ -64,7 +64,7 @@ def describe_psd(source: str | Path, smart_depth: int = 0) -> str:
                 notes.append("clipped")
             if layer.has_mask() or layer.has_vector_mask():
                 notes.append("mask")
-            if _effectful(layer):
+            if effectful(layer):
                 notes.append("effects " + "/".join(type(effect).__name__ for effect in layer.effects if effect.enabled))
             lines.append(f"{'  ' * level}{node.id}  {layer.name}{'/' if layer.is_group() else ''}  "
                          f"{left},{top} {right - left}×{bottom - top}" + (f"  [{'; '.join(notes)}]" if notes else ""))
@@ -100,7 +100,7 @@ def _facts(node) -> dict:
     return {"name": layer.name, "path": " / ".join(node.names), "rect": [round(value) for value in node.box],
             "visible": bool(layer.visible), "opacity": layer.opacity, "blend": layer.blend_mode.name,
             "fillOpacity": layer.fill_opacity, "style": layer_style(layer),
-            "effects": [effect.descriptor.tobytes() for effect in layer.effects if effect.enabled] if _effectful(layer) else [],
+            "effects": [effect.descriptor.tobytes() for effect in layer.effects if effect.enabled] if effectful(layer) else [],
             "text": layer.text if layer.kind == "type" else None, "pixels": None if layer.is_group() else _digest(layer)}
 
 

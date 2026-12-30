@@ -7,7 +7,8 @@ import re
 from psd_tools.constants import Tag
 from psd_tools.terminology import Key
 
-from .exporter import _effectful, _text
+from .exporter import _text
+from .source_tree import effectful
 
 _FIELDS = ("color", "gradient", "highlight_color", "shadow_color", "opacity", "highlight_opacity", "shadow_opacity", "blend_mode",
            "position", "size", "distance", "choke", "depth", "angle", "scale", "reversed")
@@ -82,7 +83,7 @@ def layer_style(layer) -> dict[str, dict]:
     if stroke is not None and stroke.enabled:
         style["shape stroke"] = {**_paint(stroke.content), "width": round(stroke.line_width, 1)}
     counts = {}
-    for effect in layer.effects if _effectful(layer) else []:
+    for effect in layer.effects if effectful(layer) else []:
         if effect.enabled:
             label = re.sub(r"(?<!^)(?=[A-Z])", " ", effect.name).lower()
             counts[label] = counts.get(label, 0) + 1

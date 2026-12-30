@@ -16,7 +16,7 @@ The Unity project is the current working directory unless told otherwise. Work o
 - **The project's conventions win.** Take folders, naming, atlases and the way UI is built from similar pages and docs in the project, not from habits formed elsewhere.
 - **One image fewer is better**, once you have looked at the comparison and they really are the same.
 - **Change only what needs changing.** Check `git status` first and leave the user's uncommitted changes alone. Delete temporary scripts when done.
-- **Ask the user first in these cases**, and otherwise just finish the job: it is unclear how the design maps to the game; a near-duplicate is still uncertain after looking at it; an image to replace is used elsewhere too and the scope is unclear; shared code, atlas definitions or shared assets have to change; something already in the project has to be deleted; committing.
+- **Ask the user first in these cases**, and otherwise just finish the job: it is unclear how the design maps to the game; a near-duplicate is still uncertain after looking at it; an image to replace is used elsewhere too and the scope is unclear; shared code, atlas definitions or shared assets have to change; something already in the project has to be deleted; PhotoCraft has to be downloaded; committing.
 - **Report truthfully.** List what is verified, what is done but not verified, and what is not done separately.
 
 ## Tool
@@ -34,6 +34,8 @@ python -m venv "<skill folder>/.venv"
 "<skill folder>/.venv/Scripts/python.exe" -m pip install -r "<skill folder>/requirements.txt"
 ```
 
+Shadows, strokes, gradients and other PSD effects are drawn by the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor; Photoshop is not needed. An installed PhotoCraft is found by itself. If it is missing, `inspect` and `diff` work as usual, and `export` draws the effects approximately and says so under `approximated`. Then ask the user once whether you may download it: `ui get-photocraft` puts only that program (about 90 MB from GitHub, no installation, no admin rights) into the skill folder. If they decline, go on with the approximate images and say so in your report.
+
 `ui <command> --help` lists every option. Results are JSON (`inspect` prints text for most sources), progress goes to stderr, and the exit code is 1 on an error or when problems are left to settle. Keep intermediate files in a temporary folder, never in the Unity project or the skill folder.
 
 | Command | Purpose |
@@ -44,6 +46,7 @@ python -m venv "<skill folder>/.venv"
 | `sheet <export> -o <png>` | All slices in one picture with their IDs |
 | `import <export/image/folder/zip> --project <project>` | Check for duplicates and put images into the project; writes only with `--apply` |
 | `compare <design> <game screenshot> -o <png>` | Where they differ and by how many pixels things are off |
+| `get-photocraft` | Download the program that draws PSD effects; ask the user first |
 
 ## 1. Understand the file
 
@@ -71,7 +74,7 @@ Write the conclusion down; placement, comparison and the report all use it.
 - Another state: add `--show l_1,l_2 --hide l_3`. If the report shows `SHOWN_BUT_COVERED`, the original state still lies on top; `--hide` it too.
 - Only a few images, or hidden ones: `--layers l_12,l_30+l_31` (`+` combines them into one), `--hidden` (all hidden content).
 - High-resolution originals: also add `--native`; smart objects are taken at their embedded size.
-- If the report has `approximated` (shadows, strokes, gradients and other effects drawn approximately) and Photoshop is installed, add `--photoshop`; the result then matches Photoshop. Windows only.
+- If the result has `approximated`, these images have effects that were only drawn approximately; `approximatedNote` says why. If PhotoCraft is missing, see "Tool" above and export again into the same folder.
 
 If a group was merged into one image and you need it split, or you need to merge a group or expand a smart object, see [reference/psd.md](reference/psd.md).
 

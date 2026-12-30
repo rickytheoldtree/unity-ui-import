@@ -123,7 +123,6 @@ class LayerTests(unittest.TestCase):
         report = export_psd(self.source, self.output)
         nodes = self.nodes()
         self.assertEqual(set(nodes), {"document_base", "l_70"})
-        self.assertEqual(nodes["document_base"]["hideLayerIds"], [70])
         self.assertEqual(nodes["l_70"]["rect"], {"x": 100, "y": 200, "width": 30, "height": 20})
         self.assertIn("BACKDROP_MERGED", [issue["code"] for issue in report["issues"]])
         with Image.open(self.output / nodes["document_base"]["asset"]) as image:

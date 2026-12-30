@@ -1,6 +1,5 @@
 import io
 import json
-import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,7 +13,6 @@ from psd_tools.constants import Tag
 
 from unity_ui_import.exporter import export_psd
 from unity_ui_import.resources import ResourceStore
-from unity_ui_import.photoshop import finalize_job, prepare_job
 from unity_ui_import.source_tree import SourceContext, _has_warp, map_render, smart_transform
 from test_exporter import pixel
 
@@ -76,22 +74,6 @@ class SmartObjectTests(unittest.TestCase):
                 self.assertEqual(report["imageNodeCount"], 5)
                 self.assertEqual(report["spriteCount"], 2)
                 self.assertEqual(report["comparison"]["differentPixelFraction"], 0)
-                script = prepare_job(root / "export", all_nodes=True)
-                plan = json.loads(script.read_text(encoding="utf-8").splitlines()[1][len("var plan = "):-1])
-                self.assertEqual(len(list((root / "export/native-render/inputs").glob("*.psb"))), 1)
-                self.assertEqual(len({n["sourceDocument"] for n in plan["nodes"] if n["id"].startswith("l_100__") or n["id"].startswith("l_200__")}), 1)
-                native_nodes = []
-                for node in layout["nodes"]:
-                    if not node["asset"]:
-                        continue
-                    shutil.copyfile(root / "export" / node["asset"], root / "export/native-render" / ("img_" + node["id"] + ".png"))
-                    sx, sy, tx, ty = node["sourceTransform"]
-                    rect = node["rect"]
-                    native_nodes.append({"id": node["id"], "rect": {"x": round((rect["x"]-tx)/sx), "y": round((rect["y"]-ty)/sy), "width": round(rect["width"]/sx), "height": round(rect["height"]/sy)}})
-                (root / "export/native-render/result.json").write_text(json.dumps({"documentId": layout["documentId"], "sourceSha256": layout["sourceSha256"], "jobId": plan["jobId"], "nodes": native_nodes}), encoding="utf-8")
-                finalized = finalize_job(root / "export")
-                self.assertEqual(finalized["comparison"]["differentPixelFraction"], 0)
-                self.assertEqual(finalized["spriteCount"], 2)
                 kept = export_psd(source, root / "kept")
                 self.assertEqual(kept["imageNodeCount"], 3)
                 self.assertEqual(kept["spriteCount"], 2)

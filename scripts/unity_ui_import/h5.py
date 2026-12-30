@@ -225,7 +225,7 @@ def export_h5(source: str | Path, output: str | Path, *, seconds: float = 4, at:
         nodes = builder.nodes or [{"id": "page", "parentId": "", "name": "page", "sourceName": source.stem, "kind": "group", "asset": "",
                                    "rect": {"x": 0, "y": 0, "width": size[0], "height": size[1]}}]
         layout = {"schemaVersion": 1, "generator": f"unity-ui-import/{__version__}", "documentId": state.get("documentId") or uuid.uuid4().hex,
-                  "name": source.stem, "width": size[0], "height": size[1], "renderBackend": "browser", "selection": True, "origin": "topLeft",
+                  "name": source.stem, "width": size[0], "height": size[1], "selection": True, "origin": "topLeft",
                   "units": "px", "colorSpace": "sRGB", "drawOrder": "backToFront", "sourceSha256": file_sha256(source),
                   "nodes": nodes, "assets": builder.resources.records(), "reviewRequired": bool(report["needsWork"]), "issues": []}
         write_json(staging / "layout.json", layout)
