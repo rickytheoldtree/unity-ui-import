@@ -8,11 +8,19 @@ Everything runs on your machine. No file is uploaded, and the Unity project need
 
 ## Install
 
-Put this repository into the skills folder of your AI tool, in a folder named `unity-ui-import`. The easiest way is to let the AI do it:
+With Node.js, for Claude Code, Codex, Cursor and other tools that read skills:
+
+```
+npx skills add rickytheoldtree/unity-ui-import -g
+```
+
+`-g` installs it for your user account instead of into the Unity project. Update with `npx skills update unity-ui-import -g`. An update replaces the whole folder, so the AI then sets up Python again and asks again before it downloads PhotoCraft.
+
+Without Node.js, clone this repository into the skills folder of your AI tool, in a folder named `unity-ui-import`, or let the AI do it. Update with `git pull`, which keeps both:
 
 > Install this skill: https://github.com/rickytheoldtree/unity-ui-import
 
-It needs Python 3.12 or later. The AI prepares the Python environment on first use, as described in `SKILL.md`. Update with `git pull`.
+It needs Python 3.12 or later. The AI prepares the Python environment on first use, as described in `SKILL.md`.
 
 Photoshop is not needed. To draw layer effects the skill uses the command line program of [PhotoCraft](https://github.com/storytold/photocraft), a free image editor. The first time it is needed, the AI asks before it downloads just that program (about 90 MB) into the skill folder. The version is fixed, so updates of PhotoCraft change nothing here.
 
@@ -73,3 +81,7 @@ $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s te
 The H5 tests need Chrome or Edge and are skipped without them. So are the tests that draw with PhotoCraft; `scripts/ui.py get-photocraft` downloads it.
 
 Only the downloaded program in `.photocraft/` is used, never an installed PhotoCraft; to try another version, set the environment variable `UI_IMPORT_PHOTOCRAFT` to the path of its `photocraft-cli`. The version and its checksums are in `scripts/unity_ui_import/photocraft_setup.py`. It comes from the PhotoCraft release, or from the copy in [this repository's releases](https://github.com/rickytheoldtree/unity-ui-import/releases) if that one is gone. For Linux there is no separate program to download, so get PhotoCraft in that version and set the variable.
+
+## License
+
+[MIT](LICENSE). PhotoCraft is a separate project under its own license (MIT or Apache-2.0).

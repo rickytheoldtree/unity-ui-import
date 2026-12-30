@@ -1,6 +1,7 @@
 ---
 name: unity-ui-import
 description: Import art into a Unity project and turn it into UI - PSD/PSB files, H5 (HTML) motion demos, and slices (images, folders, zips). Shows what a file holds, hidden layers included, extracts images, checks for duplicates, writes them into the project, builds or reskins pages, recreates motion, and compares the result with the design. Use when the user hands over such a file and asks to build a page, swap art, import it, apply a revised design or recreate an animation, or when a message starts with /unity-ui-import.
+license: MIT
 ---
 
 # Import designs into Unity

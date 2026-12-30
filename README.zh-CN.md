@@ -8,11 +8,19 @@
 
 ## 安装
 
-把这个仓库放进你用的 AI 工具的 skills 目录，文件夹名用 `unity-ui-import`。最省事的是直接让 AI 装：
+装了 Node.js 的话，用一条命令安装，支持 Claude Code、Codex、Cursor 等能读取 skill 的工具：
+
+```
+npx skills add rickytheoldtree/unity-ui-import -g
+```
+
+`-g` 表示装到用户目录，不会装进 Unity 项目里。更新用 `npx skills update unity-ui-import -g`。更新会替换整个文件夹，之后 AI 会重新准备 Python 环境，下载 PhotoCraft 前也会再问一次。
+
+没有 Node.js 就把仓库克隆到 AI 工具的 skills 目录，文件夹名用 `unity-ui-import`，也可以直接让 AI 装。这种方式用 `git pull` 更新，上面两样都会保留：
 
 > 安装这个 skill：https://github.com/rickytheoldtree/unity-ui-import
 
-需要 Python 3.12 以上。Python 环境由 AI 在第一次使用时按 `SKILL.md` 建好，不用手动准备。更新用 `git pull`。
+需要 Python 3.12 以上。Python 环境由 AI 在第一次使用时按 `SKILL.md` 建好，不用手动准备。
 
 不需要安装 Photoshop。图层效果由免费修图软件 [PhotoCraft](https://github.com/storytold/photocraft) 的命令行程序来画；第一次用到时，AI 会先问你，同意后只下载这一个程序（约 90 MB）到 skill 文件夹里。版本是固定的，PhotoCraft 以后更新不影响使用。
 
@@ -73,3 +81,7 @@ $env:PYTHONPATH = 'scripts'; .venv\Scripts\python.exe -m unittest discover -s te
 H5 测试需要本机有 Chrome 或 Edge，没有时自动跳过。用 PhotoCraft 画图的测试也一样，可以用 `scripts/ui.py get-photocraft` 下载。
 
 只使用下载到 `.photocraft/` 里的程序，不用本机安装的 PhotoCraft；想试别的版本，把环境变量 `UI_IMPORT_PHOTOCRAFT` 设为它的 `photocraft-cli` 路径。版本和校验值写在 `scripts/unity_ui_import/photocraft_setup.py`。程序从 PhotoCraft 官方 Release 下载，官方的没了就用[本仓库 Release](https://github.com/rickytheoldtree/unity-ui-import/releases) 里的备份。Linux 没有单独的命令行包，需要自己取得同一版本的 PhotoCraft 并设置这个变量。
+
+## 许可证
+
+[MIT](LICENSE)。PhotoCraft 是独立的项目，使用它自己的许可证（MIT 或 Apache-2.0）。
